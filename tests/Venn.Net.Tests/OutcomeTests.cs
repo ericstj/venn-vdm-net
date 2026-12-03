@@ -1,3 +1,6 @@
+using System.Data;
+using System.Data.Common;
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using VennNet;
 using Xunit;
@@ -95,6 +98,20 @@ public class OutcomeTests
     }
 
     [Fact]
+    public void PgVectorAdapterValidatesIdentifiersAndRequiresCallerOwnedConnection()
+    {
+        var connection = new StubDbConnection();
+        var adapter = new PgVectorOutcomeAdapter(connection, "outcome_cases", Tag);
+
+        Assert.Equal(Tag, adapter.Tag);
+        Assert.Equal("squared_l2", adapter.Distance);
+        Assert.Throws<ArgumentException>(() => new PgVectorOutcomeAdapter(connection, "cases; DROP TABLE cases", Tag));
+        Assert.Throws<ArgumentException>(() => new PgVectorOutcomeAdapter(connection, "cases", Tag, vectorColumn: "embedding\";--"));
+        Assert.Throws<NotSupportedException>(() => adapter.Search([new float[] { 1, 0 }], ["account"], 1, exactMatch: true));
+        Assert.Throws<InvalidOperationException>(() => adapter.Search([new float[] { 1, 0 }], ["account"], 1));
+    }
+
+    [Fact]
     public void HandlesMissingSupportExactKeysAndExploration()
     {
         var store = new OutcomeStore(Tag);
@@ -143,5 +160,20 @@ public class OutcomeTests
     {
         if (expected.ValueKind == JsonValueKind.Null) Assert.Null(actual);
         else AssertClose(expected.GetDouble(), Assert.IsType<double>(actual));
+    }
+
+    private sealed class StubDbConnection : DbConnection
+    {
+        [AllowNull]
+        public override string ConnectionString { get; set; } = string.Empty;
+        public override string Database => "test";
+        public override string DataSource => "test";
+        public override string ServerVersion => "test";
+        public override ConnectionState State => ConnectionState.Closed;
+        public override void ChangeDatabase(string databaseName) => throw new NotSupportedException();
+        public override void Close() { }
+        public override void Open() => throw new NotSupportedException();
+        protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel) => throw new NotSupportedException();
+        protected override DbCommand CreateDbCommand() => throw new NotSupportedException();
     }
 }

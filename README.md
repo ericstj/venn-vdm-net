@@ -9,6 +9,7 @@ Currently implemented:
 - Persistent global temperature calibration per family and question kind.
 - An in-memory nearest-outcome store implementing the provider-neutral `IOutcomeAdapter` search contract,
   with vector tags, filtering and epsilon-greedy actions.
+- A PostgreSQL/pgvector outcome adapter using a caller-owned `DbConnection` and parameterized filters.
 - Text-only EmbeddingGemma 2 inference through ONNX Runtime, implementing
   `IEmbeddingGenerator<string, Embedding<float>>` in the separate `Venn.Net.EmbeddingGemma` project.
 - Trainable multinomial linear Choice heads with L-BFGS, stratified cross-validation
@@ -33,7 +34,7 @@ Currently implemented:
 - A Decisions API translator for standard text Choice, Score and Noul questions.
 
 This is not yet a complete port. The HTTP host currently exposes health and standard text
-Choice, Score and Noul decisions; provider-specific index adapters, media, extension/family routes, other CLI
+Choice, Score and Noul decisions; additional provider-specific index adapters, media, extension/family routes, other CLI
 commands remain unimplemented. The stdio MCP bridge exposes one `decide` tool. History is
 in-memory only, and the optional Trasgo-shaped packet stores references rather than event
 payloads.
