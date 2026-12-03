@@ -28,8 +28,9 @@ Currently implemented:
   counterfactual logit diagnostics, and logged-policy IPS/SNIPS estimates.
 - Content-addressed in-memory event history, external-reference history packets, and
   pinned embedding profiles with vector-tag JSON interchange.
+- An HTTP client for the Decisions and tagged-vector batch endpoints.
 
-This is not yet a complete port. Upstream index adapters, media, the HTTP API and CLI
+This is not yet a complete port. Upstream index adapters, media, the HTTP server and CLI
 are not implemented. History is in-memory only, and the optional Trasgo-shaped packet
 stores references rather than event payloads.
 The reader uses an ONNX export rather than upstream's PyTorch reader;
@@ -56,6 +57,26 @@ dotnet run -c Release --project examples\Venn.Net.Quickstart -- C:\models\venn-1
 
 For the included ticket the example prints `Text decision: account (uncalibrated)`
 and the option/abstention probabilities. The example uses no Python at runtime.
+
+## Call a Venn server
+
+`VennClient` calls the Decisions API and the JSON form of the outcome batch API using
+an application-owned `HttpClient`. It returns parsed JSON and preserves HTTP status
+and error-body details on failed requests.
+
+```csharp
+using System.Text.Json.Nodes;
+using VennNet;
+
+using var http = new HttpClient();
+var client = new VennClient(http, "http://127.0.0.1:8000");
+JsonObject result = await client.DecideAsync(
+    JsonNode.Parse("{\"text\":\"Route this ticket\"}"),
+    new JsonObject { ["route"] = new JsonObject { ["type"] = "Choice" } });
+```
+
+The batch method accepts tagged vector states as JSON. Raw image-batch uploads are not
+implemented by this client.
 
 ## Vector decisions
 
