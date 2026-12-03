@@ -1,7 +1,7 @@
 namespace VennNet;
 
 /// <summary>An in-memory store of option outcomes searched by squared Euclidean distance.</summary>
-public sealed class OutcomeStore
+public sealed class OutcomeStore : IOutcomeAdapter
 {
     private const int ParallelRows = 8192;
     private readonly Dictionary<string, OptionCases> _cases = new(StringComparer.Ordinal);
@@ -12,6 +12,61 @@ public sealed class OutcomeStore
 
     /// <summary>The representation of vectors in this store.</summary>
     public VectorTag Tag { get; }
+
+    /// <summary>Writes are immediately visible; reads and writes are serialized in-process.</summary>
+    public string ReadAfterWrite => "immediate in-process; reads and writes are serialized by the store";
+
+    /// <summary>Distances are squared Euclidean distances.</summary>
+    public string Distance => "squared_l2";
+
+    /// <summary>Search stored cases, applying metadata filters before nearest-neighbor selection.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<IReadOnlyList<OutcomeEvidence>>> Search(
+        IReadOnlyList<float[]> queries, IReadOnlyList<string> options, int k,
+        IReadOnlyDictionary<string, object?>? filters = null, bool exactMatch = false)
+    {
+        ArgumentNullException.ThrowIfNull(queries);
+        ArgumentNullException.ThrowIfNull(options);
+        if (queries.Count is < 1 or > 128) throw new ArgumentOutOfRangeException(nameof(queries));
+        if (options.Count is < 1 or > 256 || options.Any(option => string.IsNullOrEmpty(option) || option == "none") ||
+            options.Distinct(StringComparer.Ordinal).Count() != options.Count)
+            throw new ArgumentException("Options must be distinct, nonempty, and cannot be 'none'.", nameof(options));
+        if (k is < 1 or > 1024) throw new ArgumentOutOfRangeException(nameof(k));
+        if (filters is not null) ValidateFilters(filters);
+
+        float[][] copiedQueries = queries.Select(query => VectorMath.ValidateAndCopy(query, Tag.Dimensions, nameof(queries))).ToArray();
+        var result = new Dictionary<string, IReadOnlyList<IReadOnlyList<OutcomeEvidence>>>(options.Count, StringComparer.Ordinal);
+        lock (_gate)
+        {
+            foreach (string option in options)
+            {
+                var rowsForOption = new IReadOnlyList<OutcomeEvidence>[copiedQueries.Length];
+                _cases.TryGetValue(option, out OptionCases? rows);
+                int[]? eligible = null;
+                if (rows is not null && filters is not null)
+                {
+                    var matches = new List<int>();
+                    for (int row = 0; row < rows.Count; row++)
+                        if (Matches(rows.Metadata[row], filters)) matches.Add(row);
+                    eligible = matches.ToArray();
+                }
+                for (int queryIndex = 0; queryIndex < copiedQueries.Length; queryIndex++)
+                {
+                    float[] query = copiedQueries[queryIndex];
+                    if (rows is null)
+                    {
+                        rowsForOption[queryIndex] = Array.Empty<OutcomeEvidence>();
+                        continue;
+                    }
+                    int exact = exactMatch ? LastHalfKeyMatch(rows, eligible, query) : -1;
+                    Neighbor[] neighbors = exact >= 0 ? [new Neighbor(0, exact)] : Nearest(rows, eligible, query, k, parallel: false);
+                    rowsForOption[queryIndex] = neighbors.Select(neighbor =>
+                        new OutcomeEvidence(rows.Ids[neighbor.Row], rows.Outcomes[neighbor.Row], neighbor.Distance)).ToArray();
+                }
+                result.Add(option, rowsForOption);
+            }
+        }
+        return result;
+    }
 
     /// <summary>Add a case. Input vectors and metadata are copied.</summary>
     public void Add(string option, string id, ReadOnlySpan<float> vector, double outcome,

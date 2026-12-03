@@ -75,6 +75,26 @@ public class OutcomeTests
     }
 
     [Fact]
+    public void OutcomeStoreImplementsFilteredAdapterSearch()
+    {
+        IOutcomeAdapter adapter = new OutcomeStore(Tag);
+        var store = Assert.IsType<OutcomeStore>(adapter);
+        store.Add("account", "excluded", [1, 0], 0, new Dictionary<string, object?> { ["region"] = "west" });
+        store.Add("account", "nearest", [1, 0.1f], 0.8, new Dictionary<string, object?> { ["region"] = "east" });
+        store.Add("account", "next", [1, 0.2f], 1, new Dictionary<string, object?> { ["region"] = "east" });
+
+        IReadOnlyDictionary<string, IReadOnlyList<IReadOnlyList<OutcomeEvidence>>> result =
+            adapter.Search([new float[] { 1, 0 }], ["account", "billing"], 2,
+                new Dictionary<string, object?> { ["region"] = "east" });
+
+        Assert.Equal("squared_l2", adapter.Distance);
+        Assert.Equal("immediate in-process; reads and writes are serialized by the store", adapter.ReadAfterWrite);
+        Assert.Equal(new[] { "nearest", "next" }, result["account"][0].Select(caseValue => caseValue.Id));
+        Assert.Equal(0.01, result["account"][0][0].Distance, 6);
+        Assert.Empty(result["billing"][0]);
+    }
+
+    [Fact]
     public void HandlesMissingSupportExactKeysAndExploration()
     {
         var store = new OutcomeStore(Tag);
