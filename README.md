@@ -24,9 +24,11 @@ Currently implemented:
   advantage-weighted regression objectives, held-out chunk splits, early stopping,
   and upstream-compatible outcome-family `.pt` interchange.
 - Nearest-reference decisions, k-NN set membership, and centroid/k-NN outlier ranking.
+- Prepared-question batches, permutation-calibrated population-shift tests, paired
+  counterfactual logit diagnostics, and logged-policy IPS/SNIPS estimates.
 
-This is not yet a complete port. Global calibration, population-shift
-testing, upstream index adapters, media, the HTTP API and CLI are not implemented.
+This is not yet a complete port. Upstream index adapters, media, the HTTP API and CLI
+are not implemented.
 The reader uses an ONNX export rather than upstream's PyTorch reader;
 equivalence to the original PyTorch reader has not been established.
 
@@ -106,6 +108,29 @@ question.Logits(flatStates, flatLogits);
 ```
 
 `Score` and `Noul` have matching batch overloads.
+
+## Index and policy diagnostics
+
+Batch prepared questions share the frozen-head state projection and preserve ragged
+option sets, order and each question's default calibration temperature. Stream large
+row sets with a workspace target for temporary allocations:
+
+```csharp
+var batch = new PreparedQuestionBatch(questions, maxWorkspaceBytes: 8 * 1024 * 1024);
+float[][][] logits = batch.Logits(states); // [question][row][option + none]
+foreach (PreparedQuestionBatchChunk chunk in batch.Stream(states, batchSize: 4096))
+{
+    // chunk.Probabilities[question][row][option + none]
+}
+```
+
+`PopulationShift.Test` performs a seeded permutation-calibrated RBF MMD comparison;
+its p-value is not the probability that a shift occurred. `CounterfactualChoice.Compare`
+compares paired logit frames by option identity and reports winner, abstention, ties
+and shared-score drift; it does not establish semantic equivalence. `OffPolicy` computes
+IPS, self-normalized IPS and effective sample size for logged actions. Those estimates
+require correctly recorded propensities, conditional exchangeability and policy overlap;
+the helper cannot validate those assumptions.
 
 ## Train a linear Choice head
 

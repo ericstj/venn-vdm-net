@@ -80,8 +80,8 @@ public sealed class VennModel
     }
 
     /// <summary>Prepare option vectors and instructions once for repeated decisions.</summary>
-    public PreparedQuestion Prepare(ReadOnlySpan<float> instructions, IReadOnlyList<VennOption> options)
-        => new(this, instructions, options);
+    public PreparedQuestion Prepare(ReadOnlySpan<float> instructions, IReadOnlyList<VennOption> options, double? temperature = null)
+        => new(this, instructions, options, temperature ?? Temperature);
 
     internal float[] QuestionBias(float[] question)
     {
@@ -98,10 +98,17 @@ public sealed class VennModel
     internal unsafe void NoneLogits(ReadOnlySpan<float> states, int count, float[] questionBias, Span<float> hidden,
         Span<float> logits, int stride, bool parallel)
     {
+        ProjectStates(states, count, hidden, parallel);
+        NoneLogitsFromProjection(hidden, count, questionBias, logits, stride);
+    }
+
+    internal unsafe void ProjectStates(ReadOnlySpan<float> states, int count, Span<float> hidden, bool parallel)
+    {
+        if (count < 0 || (long)states.Length < (long)count * Dimensions ||
+            (long)hidden.Length < (long)count * _stateWeight.Rows)
+            throw new ArgumentException("Buffers are too small for the requested rows.");
         if (parallel)
         {
-            if (states.Length < count * Dimensions || hidden.Length < count * _stateWeight.Rows)
-                throw new ArgumentException("Buffers are too small for the requested rows.");
             const int PanelsPerTask = 4, RowsPerTask = 64;
             PackedMatrix weight = _stateWeight;
             int panels = weight.Panels, panelTasks = (panels + PanelsPerTask - 1) / PanelsPerTask;
@@ -120,11 +127,19 @@ public sealed class VennModel
             }
         }
         else _stateWeight.Multiply(states, count, hidden);
+    }
+
+    internal void NoneLogitsFromProjection(ReadOnlySpan<float> hidden, int count, float[] questionBias,
+        Span<float> logits, int stride)
+    {
+        if (count < 0 || stride <= 0 || (long)hidden.Length < (long)count * Hidden || questionBias.Length != Hidden ||
+            (long)logits.Length < (count == 0 ? 0 : (long)(count - 1) * stride + 1))
+            throw new ArgumentException("Buffers are too small for the requested rows.");
         float intercept = _lastBias + _noneIntercept;
+        Span<float> values = stackalloc float[Hidden];
         for (int row = 0; row < count; row++)
         {
-            Span<float> values = hidden.Slice(row * Hidden, Hidden);
-            System.Numerics.Tensors.TensorPrimitives.Add(values, questionBias, values);
+            System.Numerics.Tensors.TensorPrimitives.Add(hidden.Slice(row * Hidden, Hidden), questionBias, values);
             logits[row * stride] = intercept + VectorMath.GeluDot(values, _lastWeight);
         }
     }

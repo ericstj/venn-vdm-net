@@ -9,14 +9,18 @@ public sealed class PreparedQuestion
     private readonly string[] _labels;
     private readonly float[][] _options;
     private readonly float[] _questionBias;
+    private readonly double _calibrationTemperature;
 
-    internal PreparedQuestion(VennModel model, ReadOnlySpan<float> instructions, IReadOnlyList<VennOption> options)
+    internal PreparedQuestion(VennModel model, ReadOnlySpan<float> instructions, IReadOnlyList<VennOption> options, double calibrationTemperature)
     {
         ArgumentNullException.ThrowIfNull(options);
+        if (!double.IsFinite(calibrationTemperature) || calibrationTemperature <= 0)
+            throw new ArgumentOutOfRangeException(nameof(calibrationTemperature));
         if (options.Count is < 1 or > 256)
             throw new ArgumentException("Provide 1 to 256 options.", nameof(options));
         float[] question = VectorMath.ValidateAndCopy(instructions, VennModel.Dimensions, nameof(instructions));
         _model = model;
+        _calibrationTemperature = calibrationTemperature;
         _labels = new string[options.Count];
         _options = new float[options.Count][];
         var centroid = new double[VennModel.Dimensions];
@@ -43,6 +47,11 @@ public sealed class PreparedQuestion
 
     /// <summary>The option labels in logit order. The abstention logit follows them.</summary>
     public IReadOnlyList<string> Labels => _labels;
+
+    /// <summary>The default softmax temperature used by answers and batch streaming.</summary>
+    public double CalibrationTemperature => _calibrationTemperature;
+
+    internal VennModel Model => _model;
 
     private int Width => _labels.Length + 1;
 
@@ -84,19 +93,19 @@ public sealed class PreparedQuestion
 
     /// <summary>Answer a Choice question. A threshold can force abstention.</summary>
     public DecisionResult Choice(ReadOnlySpan<float> state, double? threshold = null, double? temperature = null)
-        => Answer(Logits(state), threshold, temperature ?? _model.Temperature, false);
+        => Answer(Logits(state), threshold, temperature ?? _calibrationTemperature, false);
 
     /// <summary>Answer a Choice question for each state. A threshold can force abstention.</summary>
     public DecisionResult[] Choice(IReadOnlyList<float[]> states, double? threshold = null, double? temperature = null)
-        => Answer(states, threshold, temperature ?? _model.Temperature, false);
+        => Answer(states, threshold, temperature ?? _calibrationTemperature, false);
 
     /// <summary>Answer a Noul question, deciding whether the state is in scope.</summary>
     public DecisionResult Noul(ReadOnlySpan<float> state, double? threshold = null, double? temperature = null)
-        => Answer(Logits(state), threshold, temperature ?? _model.Temperature, true);
+        => Answer(Logits(state), threshold, temperature ?? _calibrationTemperature, true);
 
     /// <summary>Answer a Noul question for each state, deciding whether it is in scope.</summary>
     public DecisionResult[] Noul(IReadOnlyList<float[]> states, double? threshold = null, double? temperature = null)
-        => Answer(states, threshold, temperature ?? _model.Temperature, true);
+        => Answer(states, threshold, temperature ?? _calibrationTemperature, true);
 
     /// <summary>Answer a Score question with an expected score conditional on not abstaining.</summary>
     public ScoreResult Score(ReadOnlySpan<float> state, IReadOnlyList<double>? scores = null, double? threshold = null, double? temperature = null)
@@ -267,6 +276,23 @@ public sealed class PreparedQuestion
             ReadOnlySpan<float> state = normalized.Slice(row * D, D);
             for (int i = 0; i < _options.Length; i++)
                 logits[row * width + i] = VectorMath.Dot(state, _options[i]) / temperature;
+        }
+    }
+
+    internal void LogitsFromProjection(ReadOnlySpan<float> normalizedStates, ReadOnlySpan<float> stateProjection,
+        int rows, Span<float> logits)
+    {
+        int dimensions = VennModel.Dimensions;
+        if (rows < 0 || (long)normalizedStates.Length < (long)rows * dimensions ||
+            (long)stateProjection.Length < (long)rows * VennModel.Hidden || (long)logits.Length < (long)rows * Width)
+            throw new ArgumentException("Buffers are too small for the requested rows.");
+        _model.NoneLogitsFromProjection(stateProjection, rows, _questionBias, logits[_labels.Length..], Width);
+        float temperature = _model.HeadTemperature;
+        for (int row = 0; row < rows; row++)
+        {
+            ReadOnlySpan<float> state = normalizedStates.Slice(row * dimensions, dimensions);
+            for (int i = 0; i < _options.Length; i++)
+                logits[row * Width + i] = VectorMath.Dot(state, _options[i]) / temperature;
         }
     }
 
