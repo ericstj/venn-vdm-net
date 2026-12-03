@@ -26,4 +26,15 @@ public class VennServerOptionsTests
         Assert.Throws<ArgumentException>(() => VennServerOptions.Parse(["--port", "65536"]));
         Assert.Throws<ArgumentException>(() => VennServerOptions.Parse(["--unknown"]));
     }
+
+    [Fact]
+    public void ParsesMcpEndpointAndRejectsUnsafeUrls()
+    {
+        VennServerOptions options = VennServerOptions.Parse(["mcp", "--endpoint", "https://localhost:9000"]);
+        Assert.Equal("mcp", options.Command);
+        Assert.Equal("https://localhost:9000", options.Endpoint);
+        Assert.Throws<ArgumentException>(() => VennServerOptions.Parse(["mcp", "--endpoint", "file:///tmp/venn"]));
+        Assert.Throws<ArgumentException>(() => VennServerOptions.Parse(["mcp", "--endpoint", "https://user@localhost"]));
+        Assert.Throws<ArgumentException>(() => VennServerOptions.Parse(["mcp", "--port", "8080"]));
+    }
 }

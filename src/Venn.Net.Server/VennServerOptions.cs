@@ -6,16 +6,21 @@ namespace VennNet.Server;
 /// <summary>Command-line options for the local Venn server.</summary>
 public sealed class VennServerOptions
 {
-    private VennServerOptions(string modelDirectory, string readerDirectory, string host, int port, bool help, bool version)
+    private VennServerOptions(string command, string modelDirectory, string readerDirectory,
+        string host, int port, string endpoint, bool help, bool version)
     {
+        Command = command;
         ModelDirectory = modelDirectory;
         ReaderDirectory = readerDirectory;
         Host = host;
         Port = port;
+        Endpoint = endpoint;
         Help = help;
         Version = version;
     }
 
+    /// <summary>Selected command.</summary>
+    public string Command { get; }
     /// <summary>Venn head assets directory.</summary>
     public string ModelDirectory { get; }
     /// <summary>EmbeddingGemma ONNX reader directory.</summary>
@@ -24,6 +29,8 @@ public sealed class VennServerOptions
     public string Host { get; }
     /// <summary>TCP port.</summary>
     public int Port { get; }
+    /// <summary>Local HTTP endpoint used by the MCP bridge.</summary>
+    public string Endpoint { get; }
     /// <summary>Whether help was requested.</summary>
     public bool Help { get; }
     /// <summary>Whether version output was requested.</summary>
@@ -39,15 +46,19 @@ public sealed class VennServerOptions
             Path.Combine(Environment.CurrentDirectory, "models", "embeddinggemma-2-onnx");
         string host = "127.0.0.1";
         int port = 8000;
+        string endpoint = "http://127.0.0.1:8000";
         bool help = false, version = false;
-        int index = args.Count > 0 && args[0] == "serve" ? 1 : 0;
+        string command = args.Count > 0 && args[0] is "serve" or "mcp" ? args[0] : "serve";
+        int index = command != "serve" || args.Count > 0 && args[0] == "serve" ? 1 : 0;
         while (index < args.Count)
         {
             string option = args[index++];
             if (option is "--help" or "-h") help = true;
             else if (option == "--version") version = true;
-            else if (option is "--model-dir" or "--reader-dir" or "--host" or "--port")
+            else if (option is "--model-dir" or "--reader-dir" or "--host" or "--port" or "--endpoint")
             {
+                if ((command == "mcp" && option != "--endpoint") || (command == "serve" && option == "--endpoint"))
+                    throw new ArgumentException($"{option} is not valid for the {command} command.");
                 if (index >= args.Count || string.IsNullOrWhiteSpace(args[index]))
                     throw new ArgumentException($"{option} requires a value.");
                 string value = args[index++];
@@ -56,6 +67,7 @@ public sealed class VennServerOptions
                     case "--model-dir": modelDirectory = value; break;
                     case "--reader-dir": readerDirectory = value; break;
                     case "--host": host = value; break;
+                    case "--endpoint": endpoint = value; break;
                     case "--port":
                         if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out port) || port is < 1 or > 65535)
                             throw new ArgumentException("--port must be in 1..65535.");
@@ -64,15 +76,20 @@ public sealed class VennServerOptions
             }
             else throw new ArgumentException($"Unknown argument '{option}'.");
         }
-        if (!IsLoopbackHost(host)) throw new ArgumentException("--host must be localhost or a loopback IP address.");
-        return new VennServerOptions(modelDirectory, readerDirectory, host, port, help, version);
+        if (command == "serve" && !IsLoopbackHost(host)) throw new ArgumentException("--host must be localhost or a loopback IP address.");
+        if (command == "mcp" && (!Uri.TryCreate(endpoint, UriKind.Absolute, out Uri? uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+            uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0))
+            throw new ArgumentException("--endpoint must be an HTTP(S) URL without query or fragment.");
+        return new VennServerOptions(command, modelDirectory, readerDirectory, host, port, endpoint, help, version);
     }
 
     /// <summary>The absolute HTTP URL used for binding the server.</summary>
     public string BindUrl => new UriBuilder(Uri.UriSchemeHttp, Host, Port).Uri.GetLeftPart(UriPartial.Authority);
 
     /// <summary>Command-line help text.</summary>
-    public static string Usage => "Usage: Venn.Net.Server [serve] [--model-dir PATH] [--reader-dir PATH] [--host LOOPBACK] [--port PORT] [--help] [--version]";
+    public static string Usage => "Usage: Venn.Net.Server [serve] [--model-dir PATH] [--reader-dir PATH] [--host LOOPBACK] [--port PORT] [--help] [--version]" +
+        Environment.NewLine + "       Venn.Net.Server mcp [--endpoint HTTP_URL] [--help] [--version]";
 
     private static bool IsLoopbackHost(string host)
         => string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||

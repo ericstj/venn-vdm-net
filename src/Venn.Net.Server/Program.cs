@@ -23,6 +23,19 @@ if (options.Version)
     Console.WriteLine(typeof(VennServer).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown");
     return;
 }
+if (options.Command == "mcp")
+{
+    using var httpClient = new HttpClient();
+    var client = new VennClient(httpClient, options.Endpoint);
+    using var cancellation = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, eventArgs) =>
+    {
+        eventArgs.Cancel = true;
+        cancellation.Cancel();
+    };
+    await VennMcpBridge.RunAsync(client, Console.In, Console.Out, cancellation.Token);
+    return;
+}
 
 VennModel model = VennModel.Load(options.ModelDirectory);
 using EmbeddingGemmaReader reader = EmbeddingGemmaReader.Load(options.ReaderDirectory);

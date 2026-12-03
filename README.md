@@ -33,8 +33,9 @@ Currently implemented:
 
 This is not yet a complete port. The HTTP host currently exposes health and standard text
 Choice, Score and Noul decisions; index adapters, media, extension/family routes, other CLI
-commands and MCP remain unimplemented. History is in-memory only, and the optional
-Trasgo-shaped packet stores references rather than event payloads.
+commands remain unimplemented. The stdio MCP bridge exposes one `decide` tool. History is
+in-memory only, and the optional Trasgo-shaped packet stores references rather than event
+payloads.
 The reader uses an ONNX export rather than upstream's PyTorch reader;
 equivalence to the original PyTorch reader has not been established.
 
@@ -77,6 +78,18 @@ dotnet run -c Release --project src\Venn.Net.Server
 The host provides `GET /health` and `POST /api/alpha/decisions`. Requests are limited to
 8 MB, cross-origin requests are rejected, and the host is loopback-only rather than an
 authorization boundary. Raw media and extension/family question types are not served.
+
+## MCP tool bridge
+
+With a Venn HTTP server running, start the optional stdio bridge for MCP clients:
+
+```powershell
+dotnet run -c Release --project src\Venn.Net.Server -- mcp --endpoint http://127.0.0.1:8000
+```
+
+It advertises a single `decide` tool and forwards requests to the configured endpoint.
+The bridge uses the standard library only; the server's HTTP and question-type limits
+still apply.
 
 ## Call a Venn server
 
