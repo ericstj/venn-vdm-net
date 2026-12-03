@@ -1,0 +1,308 @@
+# Venn.Net
+
+An in-progress .NET port of [Venn](https://github.com/markrussinovich/venn-vdm)
+at upstream commit `f10c2c9`. It runs without a Python dependency.
+
+Currently implemented:
+
+- The published venn-1 cosine-abstention head, with prepared Choice, Score and Noul questions.
+- An in-memory nearest-outcome store with vector tags, filtering and epsilon-greedy actions.
+- Text-only EmbeddingGemma 2 inference through ONNX Runtime, implementing
+  `IEmbeddingGenerator<string, Embedding<float>>` in the separate `Venn.Net.EmbeddingGemma` project.
+- Trainable multinomial linear Choice heads with L-BFGS, stratified cross-validation
+  over the upstream C grid, out-of-fold temperature fitting, and upstream-compatible
+  linear-family JSON/NumPy interchange.
+- Residual Choice families (rank-16 bilinear, or the hidden-64 MLP above 1,000 examples,
+  with single-vector or attention-pooled multi-field states) trained with upstream's
+  episodic cross-validation, weight-decay selection, temperature fitting, debiased ECE
+  report and k=2 fallback, and exchanged with upstream as `.pt` families.
+- Regression families (ridge or RBF kernel ridge, optional text-length inputs) with
+  upstream's cross-validated penalty choice and seeded 80% prediction intervals,
+  numerically matching upstream training and exchanged as JSON/NumPy families.
+- Trainable low-rank bilinear outcome heads with behavior-cloning and
+  advantage-weighted regression objectives, held-out chunk splits, early stopping,
+  and upstream-compatible outcome-family `.pt` interchange.
+- Nearest-reference decisions, k-NN set membership, and centroid/k-NN outlier ranking.
+
+This is not yet a complete port. Global calibration, population-shift
+testing, upstream index adapters, media, the HTTP API and CLI are not implemented.
+The reader uses an ONNX export rather than upstream's PyTorch reader;
+equivalence to the original PyTorch reader has not been established.
+
+The generic head's probabilities are not calibrated for a particular task; see
+[Venn's limitations](https://github.com/markrussinovich/venn-vdm/blob/f10c2c9/docs/limitations.md).
+
+## Quickstart
+
+Run the example with .NET 10 to choose an option from a small in-memory outcome store:
+
+```powershell
+dotnet run -c Release --project examples\Venn.Net.Quickstart
+```
+
+It prints `Outcome decision: account`, each option's mean and the evidence IDs.
+To also run a text Choice question, download the model files described below and pass
+both directories:
+
+```powershell
+dotnet run -c Release --project examples\Venn.Net.Quickstart -- C:\models\venn-1 C:\models\embeddinggemma-2-onnx
+```
+
+For the included ticket the example prints `Text decision: account (uncalibrated)`
+and the option/abstention probabilities. The example uses no Python at runtime.
+
+## Vector decisions
+
+Download `config.json`, `manifest.json` and `universal.safetensors` from the
+[`assets` directory of venn-1](https://huggingface.co/markrussinovich/venn-1/tree/e618a6919e5a15c6ced46c9874424363c2955283/assets)
+into a local directory. `VennModel.Load` verifies the manifest hashes and the reader profile.
+The model files are not included in the package.
+
+```csharp
+using VennNet;
+
+VennModel model = VennModel.Load(@"C:\models\venn-1");
+// Vectors must be 768-dimensional venn-1 classification embeddings.
+PreparedQuestion question = model.Prepare(instructionsVector,
+[
+    new VennOption("account", accountVector),
+    new VennOption("billing", billingVector),
+]);
+DecisionResult answer = question.Choice(ticketVector);
+Console.WriteLine($"{answer.Answer}: {answer.Confidence}");
+```
+
+Prepared questions copy their vectors and can be reused. `Score` returns an expected
+score conditional on not abstaining; `Noul` uses the upstream in-scope semantics.
+
+To score many states, use the batch overloads. They return the same values as the
+single-state methods and run large batches as a blocked, multithreaded matrix multiply:
+
+```csharp
+DecisionResult[] answers = question.Choice(ticketVectors);         // IReadOnlyList<float[]>
+float[][] logits = question.Logits(ticketVectors);                 // options + 1 ("none") per state
+
+// Allocation-free form over row-major [count x 768] states and [count x (options + 1)] logits.
+float[] flatLogits = new float[count * (question.Labels.Count + 1)];
+question.Logits(flatStates, flatLogits);
+```
+
+`Score` and `Noul` have matching batch overloads.
+
+## Train a linear Choice head
+
+Provide normalized or unnormalized state vectors and the matching option labels,
+vectors and target indices. The cross-validated fitter chooses among the upstream C
+values and returns the head, temperature, and per-C validation losses:
+
+```csharp
+VennOption[] options = [
+    new("account", accountVector),
+    new("billing", billingVector),
+];
+LinearChoiceTrainingResult trained = LinearChoiceHead.FitCrossValidated(
+    trainingVectors, targetIndices, options, folds: 5, seed: 0);
+DecisionResult answer = trained.Head.Decide(ticketVector,
+    ["account", "billing"], temperature: trained.Temperature);
+```
+
+The fit objective matches upstream multinomial logistic regression. The seeded fold
+shuffle currently uses .NET `Random`, so folds are not bit-for-bit identical to NumPy's
+PCG64 implementation.
+
+To exchange a single-vector linear Choice family with upstream's registry:
+
+```csharp
+var family = new LinearChoiceFamily("ticket-routing", trained.Head, instructionsVector, trained.Temperature);
+string metadataPath = family.Save(@"C:\models\families"); // JSON plus NumPy weights
+LinearChoiceFamily imported = LinearChoiceFamily.Load(metadataPath);
+DecisionResult answer = imported.Decide(ticketVector);
+```
+
+Upstream can load the saved family, and `Load` accepts upstream linear-family metadata
+and weights. The family inference path scores the state as supplied, as upstream does;
+`LinearChoiceHead.Decide` instead normalizes its input. Use vectors from the same reader
+and profile used to train the family. `Save` writes a new weights generation, atomically
+switches the metadata to it and then removes the previous generation, as upstream does.
+
+## Train a residual Choice family
+
+Residual families learn a correction over the frozen universal head. Each example is
+a labelled state (or a list of field states); training samples episodes over random
+option subsets, so the family answers any subset of its labels:
+
+```csharp
+FamilyExample[] examples = rows.Select(row => new FamilyExample(row.Label, row.Vector, row.ConversationId)).ToArray();
+ResidualChoiceFamily family = ResidualChoiceFamily.Fit(
+    model, "ticket-routing", instructionsVector, options, examples,
+    new ResidualFamilyOptions { Seed = 0 });
+DecisionResult answer = family.Decide(ticketVector, ["billing", "support"], threshold: 0.6);
+string metadataPath = family.Save(@"C:\models\families"); // JSON plus .pt weights
+ResidualChoiceFamily imported = ResidualChoiceFamily.Load(metadataPath, model);
+```
+
+`family.Report` holds upstream's training report: cross-validated loss per weight
+decay, accuracy, temperature source, and the debiased ECE with its bootstrap interval
+once at least 500 report examples exist. Pass `Train`, `Selection` and `Report`
+indices for a fixed split; group IDs keep related examples in the same fold. Use
+`FamilyExample(label, fields)` and `DecideFields` for multi-field states.
+
+Upstream loads families saved here, and `Load` accepts upstream residual families.
+Training follows upstream's procedure but uses .NET random number generators, so the
+same seed produces different (equally valid) weights in each implementation.
+
+## Train a regression family
+
+Regression families predict a number with an 80% prediction interval, using closed-form
+ridge or RBF kernel ridge regression over the 768-d state:
+
+```csharp
+RegressionFamily family = RegressionFamily.Fit("resolution-hours", vectors, hours,
+    new RegressionFamilyOptions { Form = RegressionForm.Ridge, Seed = 0 });
+RegressionAnswer answer = family.Predict(ticketVector); // Score, Lower, Upper, Level, Calibrated
+string metadataPath = family.Save(@"C:\models\families"); // JSON plus .npz weights
+RegressionFamily imported = RegressionFamily.Load(metadataPath);
+```
+
+The penalty (and kernel width) is chosen by repeated cross-validation inside the train
+slice, over the same grids upstream uses. The interval comes from report-slice residuals.
+It counts as calibrated once at least 500 report rows place its estimated coverage
+within 0.75..0.85. `Inputs = ["log_words", "log_chars"]` with `Texts` adds text-length
+features, and `Prompt` records a non-default reader prompt. Such families answer from
+text, so embed each state with `family.Prompt` and pass its text to `Predict`.
+
+Regression training reproduces upstream's NumPy random streams, so the same data,
+seed and settings produce the same split, penalty, interval and calibration, with
+predictions within 1e-8. Families are exchanged in both directions.
+
+## Text reader
+
+Use the `Venn.Net.EmbeddingGemma` project and place these files in a directory:
+
+```text
+tokenizer.model
+onnx/model.onnx
+onnx/model.onnx_data
+```
+
+Use `tokenizer.model` from `google/embeddinggemma-2` revision
+`f9972ac22e696a105c482202646979e33e4b5a1e` and the full-precision ONNX files
+from `onnx-community/embeddinggemma-2-ONNX` revision
+`daa72c51243991dfcaf9f9137d2c573d8f7790c0`. The ONNX weights are about 1.1 GB.
+The classification prompt is the default; similarity and clustering prompts are
+available for other uses but should not be mixed with classification vectors.
+Texts longer than 32,768 characters or 8,192 tokens are rejected.
+
+```csharp
+using VennNet;
+
+using var reader = EmbeddingGemmaReader.Load(@"C:\models\embeddinggemma-2-onnx");
+float[] ticketVector = reader.Encode("I cannot sign in");
+// reader also implements Microsoft.Extensions.AI IEmbeddingGenerator<string, Embedding<float>>.
+
+var textService = new VennTextService(VennModel.Load(@"C:\models\venn-1"), reader);
+DecisionResult answer = await textService.ChoiceAsync("I cannot sign in", "Who owns this ticket?",
+[
+    new VennTextOption("account", "Login or access issues"),
+    new VennTextOption("billing", "Payments and invoices")
+]);
+```
+
+`EncodeBatch` tokenizes all texts, sorts them longest-first and runs right-padded batches
+(at most 32 texts and 256 padded tokens by default, except for individual longer texts)
+through ONNX Runtime; results are returned in input order. `GenerateAsync` uses the same path.
+`EmbeddingGemmaReader.CreateSessionOptions` returns the defaults used by `Load`
+(all graph optimizations, sequential execution, and half the logical processors, capped
+at eight intra-op threads); pass your own `SessionOptions` to `Load` to change them.
+
+```csharp
+float[][] vectors = reader.EncodeBatch(tickets);
+```
+
+The reader is text-only. ONNX Runtime is a native dependency; Python is not used
+at runtime. The reader has been compared with the pinned ONNX export; parity with
+the original PyTorch reader has not yet been established.
+
+## Outcome decisions
+
+```csharp
+var tag = new VectorTag("experimental:demo", new string('a', 40), "demo", 2);
+var store = new OutcomeStore(tag);
+store.Add("account", "acct-1", [1f, 0f], 0.9);
+store.Add("billing", "bill-1", [0.9f, 0.1f], 0.4);
+OutcomeResult result = store.Decide([1f, 0f], tag, ["account", "billing"], k: 1);
+Console.WriteLine(result.Answer);
+```
+
+The store copies input vectors and metadata. Filters are applied before nearest-neighbor
+selection; `exactMatch` compares float16 keys and returns a single exact case per option.
+Exploration and unsupported-value priors affect `Action`, not the measured `Answer`.
+
+With at least 320 cases across the selected options, compile a bilinear head using
+behavior cloning or advantage-weighted regression (AWR):
+
+```csharp
+// Populate store with at least 320 cases for these options first.
+OutcomeHeadTrainingResult trained = store.FitHead(["account", "billing"],
+    OutcomeTrainingObjective.AdvantageWeightedRegression);
+string prediction = trained.Head.Decide(queryVector);
+Console.WriteLine($"{prediction}: held-out loss {trained.Report.ReportLoss}");
+
+var family = new BilinearOutcomeFamily(trained.Head, store.Tag, trained.Report.Objective,
+    minimize: trained.Report.Minimize, report: trained.Report);
+family.Save(@"C:\models\outcome-family.pt");
+BilinearOutcomeFamily imported = BilinearOutcomeFamily.Load(@"C:\models\outcome-family.pt");
+string portablePrediction = imported.Decide(queryVector, store.Tag);
+```
+
+The fitter uses 64-case insertion-order chunks for training, early stopping and a
+held-out report. The labels and weights come from the same outcome store; these
+metrics are not an independent accuracy evaluation. Splitting and training
+use .NET random initialization and numeric operations, so fitted weights and results
+are not bit-for-bit identical to upstream. `FitBehaviorCloningHead` is a simpler
+unvalidated fit requiring at least 10 cases; rows without a supported winner use the
+first option as their target.
+
+Outcome families use upstream's CPU float32 PyTorch `.pt` layout. The loader supports
+the protocol-2, float32 tensor subset emitted by upstream, validates shapes and sizes,
+and does not execute pickle code; other PyTorch archive types are rejected. Saving
+converts the managed trainer's double-precision weights to float32, so scores can vary
+slightly. When constructing a family, supply the same `k`, `exactMatch` and
+`unsupportedValue` used for fitting if they differ from the defaults.
+
+## Geometric collection decisions
+
+`GeometricDecisions.NearestReference` predicts from the best cosine match per label and
+returns the margin, confidence and nearest evidence IDs. `SetMembership` compares the
+candidate's k-NN distance with the members' 95th-percentile distance. `CentroidOutliers`
+and `KnnOutliers` rank isolated rows; these geometric scores are not calibrated posteriors.
+
+## Build and test
+
+```powershell
+dotnet build Venn.Net.sln -c Release
+dotnet test Venn.Net.sln -c Release
+```
+
+The tests download the pinned universal head and tokenizer. To also run the reader
+ONNX and end-to-end text parity tests, set `VENN_READER_MODEL_DIR` to the model
+directory above. Checked-in fixtures exercise upstream decision and linear-family
+results without Python. To additionally test upstream loading .NET-created linear and outcome families,
+set `VENN_UPSTREAM_DIR` to an upstream checkout and `VENN_ORACLE_PYTHON` to a Python
+executable with its dependencies installed. Python is also used to regenerate the
+oracle fixtures; see the generator scripts in `tests\Venn.Net.Tests`.
+
+## Benchmarks
+
+Set `VENN_MODEL_DIR` and `VENN_READER_MODEL_DIR` to the model directories above, then
+run `dotnet run -c Release --project benchmarks\Venn.Net.Benchmarks -- --filter '*'`.
+The Python comparison script is `benchmarks\python\bench.py`; it takes an upstream
+checkout, a universal-head directory and a reader directory as arguments. It requires
+the upstream Python dependencies, including PyTorch, FAISS, ONNX Runtime and the reader's
+`tokenizer.json`.
+
+Compare timings cautiously: training paths are not feature-equivalent, the outcome
+benchmark compares a .NET decision with an upstream FAISS search, and reader results
+depend on ONNX Runtime versions and thread settings.
+
+MIT; see [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

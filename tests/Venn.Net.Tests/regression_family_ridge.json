@@ -1,0 +1,141 @@
+{
+  "name": "regression-ridge",
+  "objective": "regress",
+  "form": "ridge",
+  "report": {
+    "objective": "regress",
+    "form": "ridge",
+    "alpha": 0.01,
+    "cv_rmse_by_alpha": {
+      "0.01": 1.702961676872083,
+      "0.1": 1.8393272086481518,
+      "1.0": 2.7940308403348664,
+      "10.0": 4.6987901194413295,
+      "100.0": 5.3385880204450755,
+      "1000.0": 5.418212964687235
+    },
+    "cv": {
+      "folds": 5,
+      "repeats": 3,
+      "scheme": "label-stratified, seeded tiebreak, seed = repeat"
+    },
+    "slices": {
+      "train": 36,
+      "selection": 12,
+      "report": 12
+    },
+    "selection": {
+      "rmse": 1.4747770815986239
+    },
+    "report": {
+      "rmse": 1.4875114268544143,
+      "mae": 1.1516255623165237,
+      "spearman": 0.9930069930069931
+    },
+    "interval": {
+      "level": 0.8,
+      "offsets": [
+        -0.92967048921563,
+        1.9787937908352529
+      ],
+      "source": "report-slice residuals",
+      "coverage": 0.5833333333333334,
+      "coverage_ci95": [
+        0.31951131254954973,
+        0.8067396863412435
+      ],
+      "coverage_method": "quantiles from one seeded half, coverage on the other, both ways"
+    },
+    "calibrated": false,
+    "checksum": "4bca4dcb13a18372a760a7640feff7bd9b223334b99ce03adfab324422985cb4",
+    "seconds": 0.21970370000053663,
+    "source": {
+      "kind": "examples",
+      "rows": 60,
+      "target": "target"
+    },
+    "split_hashes": [
+      [
+        "5419280dead08dea7fe890dd0bc62d483440b0e4096683d01328111565df4e2f",
+        "a5b57194e335d9d1d892495da091b5fa5bdb137d7404b3c13aad0a94bf9ab49b",
+        "78db32f008843ef58481bf8b753e027adb81a3f7747ccd39d5dbe0d45a7720e7",
+        "30a5b51a12330119a2eebed9c694a3f4cd0ad9d82c528e78331d187f0c7208e1",
+        "72b9a1131f8be6daaafaf1a62027b49aab2bfef5e97203397ab7f59e59f94445",
+        "36195aefc5f3c82fb6a32039578475a58cd680b367585af5dde3246cc6b35769",
+        "8997a2f540a2e63ccca712d76038454ece2c0beb03af5aba5db9ee1ed0ac4aec",
+        "6fce20ca15912c10afde3d3e2e6ba278875bd3c74fb53f3452f716a4a64751c1",
+        "2d446ecf6c4d2f5421b84c019c1f920a6981cf715fb301fc0eb6cf744c371229",
+        "b215fd088c83465c0679cd39798684fc8cd625cf81e01e6b39f721fa40582e89",
+        "0f1f62ed2856d63d0c9ef435b3e49b029a6313ab168aa9fce04a00252c25f234",
+        "748927254542fd1c9643e55d7d7b5e11eeba1cae73af81945f290f744c89f94d",
+        "60fdb7f84336d385aff24ceaab80e67bd4ba1abaa7dbf5d016515c7e75d67ffa",
+        "c7544ef977cf2872be78cc4ce5ff36a8f42c49553aa519170e15e6937665a572",
+        "3a38ae0c5ce3a31b6fc5c84e6c36dda7aa86e7a3490792e6dfb9789fa0ac6bce",
+        "c051d501fcee3badea833756863a97ae6b398d6195e22568c70d1f4934dd7dd4",
+        "b738f2654aa52a09f946e4433d62f7201eed2a62023bac9958cace50b540ba40",
+        "ef8cddb0573cd8109d8fc8a1eb236647ecd606cf44311cdf8d2845030d34c7e2",
+        "1c4798565c27e09304220d92625bbce7909374d4dd357e6e7cfe2bd8b8b66ca8",
+        "366ae259a7770c5209443d90255eedf94e9cc05d749bac7589d8be6069c4c556",
+        "238feb2a0bc270d48f4f92df051485dc92df77f9fe2405a92e9e1c4e156b5ba6",
+        "0fd0022034a3208cae2c5434ce0582d822b6e9e880168e6b9aca4cacfc9ae8db",
+        "5043f20e7eaa22c3d16ee63934f591b8a164f326ed700558526ef464bbc18b7c",
+        "c5862d7d531e48d441f4aae799b5577b7b335d44def296eaaff0959235776c6c",
+        "655b5ee084b3f7f7c25cbedb842e3c368122fb3592a65c6fef39d6051ded3a8b",
+        "63ed7e7dcdf623449f4ee15756497bf8060b75494fb376e3915eb6699c8c91dd",
+        "5c379a68cbbf5d7feb8613fa67c83e485e8f287768bd2216c3cef8a6871bd7b2",
+        "1bfd2a2fa9c0f4a6a07d51ea7f0fe2c090b4d7f43bc721a98b3b7e8479b74735",
+        "fcc0f3b9048a94210380de63fad3394a8650695bd7cba4c58a099c044583ec6e",
+        "ef0d4e50f7e348d5760f4fd727f95f83fdde68616bb1d0ac14a13624ad160139",
+        "71770ebc1dc1b52d07005d014f9eea11af8a7372c80228ac1418787399fa44f4",
+        "9381a6562ced7d6bdd04b7f3e962b1b2be45d05e0edf638ffa649370f6a9dc7e",
+        "134b7368198993bb3f86ddd59da431595089c220044826a7f12ef6305656dab8",
+        "9c6afe8bc4f0d3e6fdbd8f5a1ae48c043ae424d6671f160f22731e1e379a3878",
+        "09c245c7ee2e53daea99d5c71daa3e0ef91f059eff2b3dcfcb8a8b2ec6bb7e7c",
+        "d420a9d336feed3ea56ae321cb89f9bf9214d742c34c4792fc999923b3d3d3ca"
+      ],
+      [
+        "7fa3a85dbac8216178dfa0690878b45a77906abbde1bd29478ee8caf061446f6",
+        "b5637cea073dc2a847ad727e40f2c7d7d421efce7457e40dd8d3697b8f093fcf",
+        "1966e420701730c5d0f24e4ab861a6b1b381ceba79053d313e0b83a359b4b190",
+        "30455c181fe4180956f206df4789026b5fefc9811db1a1f39d7b98df2baddc55",
+        "85a7ab1f408f3b9d178cb161f72d5a523efaaf5a7f2e882518a3696e0bb15563",
+        "9fdb04cd4b82cbc7f9ce9751686e89645ff6f2b931983a9bdaefa9a1bd695fc2",
+        "f692170dcfc6b17f597e2b864a400f23c86a1f57a101cf105798283fef56676c",
+        "6b930ff44195f0074062eb72b3fb7724e6ec7010ede3f17454191f0f0287a216",
+        "cd29cd8b9fe69044e2707f37850f3fe81f5c33a85663b5ec99aaab13e9bcede5",
+        "f21e4a72aa5d9c962a704b96ab99646ab798c96e4694278743a2526843455183",
+        "42d822e49274b4703de6dfb561b3541227181c55e5f81b43a09aca7912c2e5cf",
+        "a938538665ccac70da6e994ec7e06d87c7e978269c70baf1867daed23c685a0b"
+      ],
+      [
+        "73603432800786e507bd3c07ffd84358630bb80828019195836c13306821fbc0",
+        "7d0c0f78b6d6a4a293011223bb0f4eee22b4aee15fb4c6d3dc4ef2c1e3d5c3d9",
+        "e3a95020d0b891fb9b13bf22979ae5b80f6ae785143505bad2f08f2ff591f0e7",
+        "e97ad0b634886efdc8397f14e5960b7f17024efdceab8ee695378e2dfb578b08",
+        "fceee95f7054b723e442a83ec80c7dd066297b3ea1188596b2d6e77e77a85b5c",
+        "4cb14ad01a58e82650519806114dcbf0df878e255c5bdeee652f03b03bb2b5cf",
+        "49515f3961b82066e3f8e423ec753f9cc669789bdb20040a32a300c8d4d9e4e1",
+        "8f9177a667e42d09a0ca96e58f1ce592c722f280ef2f4373dba3f53e47599fcf",
+        "8a98478363d32efc23ff059e6e19b2bc4b29100685cf912dbeea36bcf6e0ece5",
+        "9ad3a2820e94576b63a793172491e0dfb0e41534254915a2ab57d1565d9de9c3",
+        "f850c8be42033158fca68b772ae582aa91c3637b283e4f33002b621622e07611",
+        "a0f3f39b98452ac32e261b0005c23b80c10ede36e135a2cd1c5ff1a3ece346fe"
+      ]
+    ]
+  },
+  "tag": {
+    "profile": "venn-1",
+    "revision": "f9972ac22e696a105c482202646979e33e4b5a1e",
+    "representation": "text-classification",
+    "dimensions": 768,
+    "fields": []
+  },
+  "revision": "f9972ac22e696a105c482202646979e33e4b5a1e",
+  "profile": "venn-1",
+  "fields": false,
+  "extended": false,
+  "prompt": "Classification",
+  "inputs": [],
+  "text_only": false,
+  "weights": "regression_family_ridge"
+}

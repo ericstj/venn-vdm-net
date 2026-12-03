@@ -1,0 +1,157 @@
+{
+  "name": "regression-kernel",
+  "objective": "regress",
+  "form": "kernel_ridge",
+  "report": {
+    "objective": "regress",
+    "form": "kernel_ridge",
+    "alpha": 0.01,
+    "gamma": 0.5,
+    "input_scale": null,
+    "inputs": [],
+    "cv_rmse_by_setting": {
+      "[null, 0.01, 0.5]": 2.8261675345577113,
+      "[null, 0.01, 1.0]": 3.574095394081434,
+      "[null, 0.01, 2.0]": 4.514765319580699,
+      "[null, 0.01, 4.0]": 4.897984902863121,
+      "[null, 0.1, 0.5]": 3.008698817827715,
+      "[null, 0.1, 1.0]": 3.6761113120442204,
+      "[null, 0.1, 2.0]": 4.546466580579595,
+      "[null, 0.1, 4.0]": 4.89959983872141,
+      "[null, 1.0, 0.5]": 3.8972456611868362,
+      "[null, 1.0, 1.0]": 4.211729411494742,
+      "[null, 1.0, 2.0]": 4.709921756988525,
+      "[null, 1.0, 4.0]": 4.907765143862377,
+      "[null, 10.0, 0.5]": 4.73709371755256,
+      "[null, 10.0, 1.0]": 4.78477106888303,
+      "[null, 10.0, 2.0]": 4.87928265459887,
+      "[null, 10.0, 4.0]": 4.915946990293913
+    },
+    "cv": {
+      "folds": 5,
+      "repeats": 3,
+      "scheme": "label-stratified, seeded tiebreak, seed = repeat"
+    },
+    "slices": {
+      "train": 30,
+      "selection": 10,
+      "report": 10
+    },
+    "selection": {
+      "rmse": 2.4297005460887924
+    },
+    "report": {
+      "rmse": 2.5583083825645363,
+      "mae": 2.086260426164247,
+      "spearman": 0.9999999999999999
+    },
+    "interval": {
+      "level": 0.8,
+      "offsets": [
+        -2.318671713026601,
+        3.401055746024766
+      ],
+      "source": "report-slice residuals",
+      "coverage": 0.5,
+      "coverage_ci95": [
+        0.236593090512564,
+        0.7634069094874361
+      ],
+      "coverage_method": "quantiles from one seeded half, coverage on the other, both ways"
+    },
+    "calibrated": false,
+    "checksum": "7ee5f5b82caea24bbf6e715f70216847f00ed8421ce9f8b119dd0e1036265d55",
+    "seconds": 0.10427310000522994,
+    "source": {
+      "kind": "examples",
+      "rows": 50,
+      "target": "target"
+    },
+    "split_hashes": [
+      [
+        "709df58161b0c780ef3ff1d07b4b45e6be44bb6a42a1bb51d88ee394fe68feba",
+        "c434f935ba468f4cc02befce3a8838ed1fdc2b7e57e03adc713568a36554f97f",
+        "215600ad4afd64b4ee70b554701b677cbb3f9cb1740fd3994744ee2205e871a8",
+        "a3956595380ae49993f5b3940fcd281d747dc41a1dae5873f18658764d59ce96",
+        "e6c7314b189c2306732c37a48a89cd107496bb07d4d4a5b7f8602946ae138c0b",
+        "0dc5fdb79d43a2cc4c19299e89507f6402a3abb60b0dcc693e39d4432bcc9394",
+        "bbb7017dc626ce4f910ffb484a5c871db1a8b017f0a643454e7dc842e22da6c6",
+        "5f8d9fba6a52e45cebcb923a6be33b9a0d6d517259e1283afda2a35b5253e898",
+        "807880d5a35bcd6f15bc6f186e2a2e0cad219abdb6c39e074df2bdb63c91b8e4",
+        "087dcb2c29a98dc3a81e28375657565c4d72b63071db1b822df03666c05a71a2",
+        "65c3349bdb4b8bfe232cb8d26c513b68f98230b4e05784c8e2c65060489c04d6",
+        "739504dab2aba6c1b249756f3f152a9a2b0f12b06f1ee7256ff7a0a8b456c5ac",
+        "ab2ac25b53d0f40b11002580d5a3be14ac0773afaf1143d528cca5145924bd07",
+        "834ca2b65f8c6cbf00971b3dc93e40d8eedc70f32385e9aed45c5d1926409d2f",
+        "2ef1fa82034bb241b850b436bc3d8a7d063f42a13715e35be57767164b229893",
+        "a172157269920272b462ba270e874140163cb4f82749a47666fe440840adc8fd",
+        "c765756f8bf724243a93b76e04b9881e5bc78eb7e9ef44238fb7949ff2bee6df",
+        "8dbadfac10fd8555608b890678789705e5e03965e84d071106a5eabe80484bd9",
+        "9c134f2021e9e8aa90578681acb569c52eff10cc3d5b2043efcd8c8e1b9df298",
+        "a4ae1e99a8145365df809217f042d99e6290506978680cbe81ebf6a231b933f3",
+        "51dfbaf1ef614dec8cbc401ce6d4496d464863735d7b70daada0e610b8051977",
+        "0f8a5d593c580d32746cffad77befb8b9ae854eed937caf19c72bac30a6658c3",
+        "62b94780f8b28d41d3b62f7a3251456722a1d9d9161f2f194f43871a042cf0fa",
+        "15321a95f83aa2893eafde70463df74728949a16b9738de4b961e561bf5b7bf3",
+        "3174469022336ea99f7b3fdb438d387c14e77dd83752a9cd866023f9408d9744",
+        "26b844c68b234c5679da59f4daed098ec066c655900ddf51784575f78c9ad236",
+        "008315f3c8a62b9d333d2c89fda1ddee81a6d2a63fb9144258ffa06416ab3f12",
+        "cdaa3aed0a1cf27176518681f118d01afe245dd0b7f67b884fa69b6539780f40",
+        "259380cc75f9acf5527e3aff2151e42d7fa268868760a7dfb4791120a17ff27c",
+        "cff7eda135c73c8bd78e61ce0c83f8221de1ac7b6a890468fe575ce2509d8975"
+      ],
+      [
+        "b79bc94693067bc75d2f1069da9018d126241451b713a61bc7de74d32280a880",
+        "a3a4b5b36769414ce4c58d6bd5ccb2ee4c17b00cd7c4e3dd0a56fac19c6b492f",
+        "a139e41787b4767efe4e9815ca69dc17d66e9d27ffe6bced86d4d523073bf3d5",
+        "52f2ea486838eedf5041614f96b33c4f017c48632b32411764faa6dbb00f90bb",
+        "004928195606db8206834691245526ed2385fb8ea1640723d62233be97661a93",
+        "b87373f59c2b2622fff42ceffbc5dd9556aab61c553f3dbb1efa979cae9455dc",
+        "71e3d7a936835fb5d18a27eea2a310d1417db2aef55ae4ea819ee782f4f3947d",
+        "782d20f9db7cfc2a6b03ae2e8c86cf08d52853d13e4d5ab40a4f7632c6d2247a",
+        "19ad67acf83e6b2735b4ad429f7cddf1444ba9669272845f014c830a22f7705e",
+        "b5cbdd0f7410a8d31203f01ebece1fa467ac7b433981faaf469a637a0a069a2a"
+      ],
+      [
+        "bc3aff63e1507e7f30ffb2116ba781d81a311f4d3473b629a977a910a5502b0b",
+        "77e4a7f980a481f0505ea2ddf1d64eccd8f050e4980fee39768975e659b891b5",
+        "e0800352de31d6c8bf7eac1d7b40947e3bb80e3e33a139313757e16da318ab11",
+        "2a0d4537c4b1154977bf34f016cd8a8e8938910a045842a8781e9a4ac704006c",
+        "32bca59f14ee4f17e3da011e924b38f0d2ed096b7a10ca018b9c97527b345359",
+        "bca0b97582e8334259b63b42db648189bce4c77cd49a8a276982c331e485f8b5",
+        "34ba2e5a7e06e5fa858eb44fc349ee26aaac0d66c7c7690c94e481fce1ea1fe3",
+        "8b1f23b9d5f4b2c36746b4c17d4fcc8ad92c0af2c234e4a5167e21b2ca53dd8f",
+        "b4c2f8876129d340575908ed5a2d3debbf9a7434c9b74200131fb7f1df88ebcb",
+        "7e10dbb790c273778ab13c565159bb488626ef57dbc38b2dae88d3bbae100a5d"
+      ]
+    ]
+  },
+  "tag": {
+    "profile": "venn-1",
+    "revision": "f9972ac22e696a105c482202646979e33e4b5a1e",
+    "representation": "text-classification",
+    "dimensions": 768,
+    "fields": []
+  },
+  "revision": "f9972ac22e696a105c482202646979e33e4b5a1e",
+  "profile": "venn-1",
+  "fields": false,
+  "extended": true,
+  "prompt": "Classification",
+  "inputs": [],
+  "text_only": false,
+  "head_scalars": {
+    "form": "kernel_ridge",
+    "mu": 0.19974792581432568,
+    "gamma": 0.5,
+    "intercept": null,
+    "scale": null,
+    "inputs": [],
+    "offsets": [
+      -2.318671713026601,
+      3.401055746024766
+    ],
+    "calibrated": false
+  },
+  "weights": "regression_family_kernel"
+}

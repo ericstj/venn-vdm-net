@@ -1,0 +1,127 @@
+using System.Text.Json;
+using VennNet;
+using Xunit;
+
+namespace VennNetTests;
+
+public class OutcomeTests
+{
+    private static readonly VectorTag Tag = new("experimental:test", new string('a', 40), "test", 2);
+
+    [Fact]
+    public void DecisionsMatchUpstreamFaissAdapter()
+    {
+        using JsonDocument oracle = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "outcome_oracle.json")));
+        var tag = new VectorTag("experimental:oracle", new string('a', 40), "test-4", 4);
+        var store = new OutcomeStore(tag);
+        foreach (JsonElement row in oracle.RootElement.GetProperty("cases").EnumerateArray())
+        {
+            var metadata = row.GetProperty("metadata").EnumerateObject()
+                .ToDictionary(property => property.Name, property => (object?)property.Value.GetString());
+            store.Add(row.GetProperty("option").GetString()!, row.GetProperty("id").GetString()!,
+                Floats(row.GetProperty("vector")), row.GetProperty("outcome").GetDouble(), metadata);
+        }
+        foreach (JsonElement row in oracle.RootElement.GetProperty("results").EnumerateArray())
+        {
+            JsonElement input = row.GetProperty("input"), expected = row.GetProperty("answer");
+            string[] options = input.GetProperty("options").EnumerateArray().Select(value => value.GetString()!).ToArray();
+            Dictionary<string, object?>? filters = input.TryGetProperty("filters", out JsonElement filterValues)
+                ? filterValues.EnumerateObject().ToDictionary(property => property.Name, property => (object?)property.Value.GetString()) : null;
+            OutcomeResult actual = store.Decide(Floats(input.GetProperty("state")), tag, options,
+                k: input.GetProperty("k").GetInt32(),
+                minSupport: input.TryGetProperty("min_support", out JsonElement min) ? min.GetInt32() : 1,
+                minimize: input.TryGetProperty("goal", out JsonElement goal) && goal.GetString() == "minimize",
+                filters: filters, exactMatch: input.TryGetProperty("exact_match", out JsonElement exact) && exact.GetBoolean(),
+                unsupportedValue: input.TryGetProperty("unsupported_value", out JsonElement prior) ? prior.GetDouble() : null,
+                random: new Random(0));
+            Assert.Equal(expected.GetProperty("answer").GetString(), actual.Answer);
+            Assert.Equal(expected.GetProperty("action").GetString(), actual.Action);
+            Assert.Equal(expected.GetProperty("exploratory").GetBoolean(), actual.Exploratory);
+            AssertClose(expected.GetProperty("action_probability").GetDouble(), actual.ActionProbability);
+            foreach (string option in options)
+            {
+                JsonElement stats = expected.GetProperty("options").GetProperty(option);
+                OutcomeStatistics actualStats = actual.Options[option];
+                Assert.Equal(stats.GetProperty("count").GetInt32(), actualStats.Count);
+                Assert.Equal(stats.GetProperty("supported").GetBoolean(), actualStats.Supported);
+                AssertNullableClose(stats.GetProperty("mean"), actualStats.Mean);
+                AssertNullableClose(stats.GetProperty("spread"), actualStats.Spread);
+                AssertNullableClose(stats.GetProperty("mean_distance"), actualStats.MeanDistance);
+                Assert.Equal(stats.GetProperty("evidence_ids").EnumerateArray().Select(value => value.GetString()), actualStats.EvidenceIds);
+            }
+        }
+    }
+
+    [Fact]
+    public void FindsNearestEligibleCasesBeforeComputingOutcomes()
+    {
+        var store = new OutcomeStore(Tag);
+        var vector = new float[] { 1, 0 };
+        store.Add("account", "excluded", vector, 0, new Dictionary<string, object?> { ["region"] = "west" });
+        store.Add("account", "a1", [1, 0.1f], 0.8, new Dictionary<string, object?> { ["region"] = "east" });
+        store.Add("account", "a2", [1, 0.2f], 1.0, new Dictionary<string, object?> { ["region"] = "east" });
+        store.Add("billing", "b1", [1, 0.1f], 0.4, new Dictionary<string, object?> { ["region"] = "east" });
+        vector[0] = 10;
+        OutcomeResult result = store.Decide([1, 0], Tag, ["account", "billing"], k: 2,
+            filters: new Dictionary<string, object?> { ["region"] = "east" }, random: new Random(0));
+        Assert.Equal("account", result.Answer);
+        Assert.Equal("account", result.Action);
+        Assert.Equal(0.9, result.Options["account"].Mean!.Value, 10);
+        Assert.Equal(0.1, result.Options["account"].Spread!.Value, 10);
+        Assert.Equal(new[] { "a1", "a2" }, result.Options["account"].EvidenceIds);
+        Assert.Equal(1, result.ActionProbability);
+        Assert.Equal("billing", store.Decide([1, 0], Tag, ["account", "billing"], k: 2, minimize: true,
+            filters: new Dictionary<string, object?> { ["region"] = "east" }).Answer);
+    }
+
+    [Fact]
+    public void HandlesMissingSupportExactKeysAndExploration()
+    {
+        var store = new OutcomeStore(Tag);
+        store.Add("a", "one", [1, 0], 0.2);
+        store.Add("a", "two", [1, 0.001f], 0.8);
+        OutcomeResult unsupported = store.Decide([1, 0], Tag, ["a", "b"], k: 2, minSupport: 2, exactMatch: true,
+            unsupportedValue: 1, epsilon: 0, random: new Random(1));
+        Assert.Equal("none", unsupported.Answer);
+        Assert.Equal(1, unsupported.Options["a"].Count);
+        Assert.True(unsupported.Exploratory);
+        Assert.Equal(0.5, unsupported.ActionProbability);
+        OutcomeResult explore = store.Decide([1, 0], Tag, ["a", "b"], k: 2, epsilon: 1, random: new Random(1));
+        Assert.Equal("a", explore.Answer);
+        Assert.True(explore.Exploratory);
+        Assert.Equal(0.5, explore.ActionProbability);
+    }
+
+    [Fact]
+    public void NearestCasesBreakDistanceTiesByInsertionOrder()
+    {
+        var store = new OutcomeStore(Tag);
+        for (int i = 0; i < 20_000; i++)
+            store.Add("a", $"far-{i}", [3 + (i % 7), 3 + (i % 5)], 0);
+        store.Add("a", "tie-0", [0, 1], 1);
+        store.Add("a", "near", [1, 0.01f], 1);
+        for (int i = 1; i < 5; i++) store.Add("a", $"tie-{i}", [i % 2 == 0 ? 0 : 2, 1], 1);
+        OutcomeResult result = store.Decide([1, 0], Tag, ["a"], k: 4, random: new Random(0));
+        Assert.Equal(new[] { "near", "tie-0", "tie-1", "tie-2" }, result.Options["a"].EvidenceIds);
+    }
+
+    [Fact]
+    public void RejectsIncompatibleTagsAndInvalidInputs()
+    {
+        var store = new OutcomeStore(Tag);
+        var differentTag = new VectorTag("experimental:test", new string('b', 40), "test", 2);
+        Assert.Throws<ArgumentException>(() => store.Decide([1, 0], differentTag, ["a"]));
+        Assert.Throws<ArgumentException>(() => store.Decide([1, 0], Tag, ["a", "a"]));
+        Assert.Throws<ArgumentException>(() => store.Add("a", "1", [0, 0], 1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => store.Decide([1, 0], Tag, ["a"], epsilon: double.NaN));
+    }
+
+    private static float[] Floats(JsonElement element) => element.EnumerateArray().Select(value => value.GetSingle()).ToArray();
+    private static void AssertClose(double expected, double actual)
+        => Assert.True(Math.Abs(expected - actual) < 2e-5, $"Expected {expected}, got {actual}");
+    private static void AssertNullableClose(JsonElement expected, double? actual)
+    {
+        if (expected.ValueKind == JsonValueKind.Null) Assert.Null(actual);
+        else AssertClose(expected.GetDouble(), Assert.IsType<double>(actual));
+    }
+}

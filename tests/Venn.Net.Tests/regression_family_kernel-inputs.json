@@ -1,0 +1,161 @@
+{
+  "name": "regression-kernel-inputs",
+  "objective": "regress",
+  "form": "kernel_ridge",
+  "report": {
+    "objective": "regress",
+    "form": "kernel_ridge",
+    "alpha": 0.1,
+    "gamma": 0.5,
+    "input_scale": 0.03,
+    "inputs": [
+      "log_chars"
+    ],
+    "cv_rmse_by_setting": {
+      "[0.03, 0.1, 0.5]": 3.330560367762256,
+      "[0.03, 0.1, 1.0]": 3.788641994719001,
+      "[0.03, 0.1, 2.0]": 4.356749437493148,
+      "[0.03, 0.1, 4.0]": 4.576996775420958,
+      "[0.03, 1.0, 0.5]": 3.923389273743192,
+      "[0.03, 1.0, 1.0]": 4.1363794736440145,
+      "[0.03, 1.0, 2.0]": 4.459073548820131,
+      "[0.03, 1.0, 4.0]": 4.582033195128295,
+      "[0.1, 0.1, 0.5]": 3.339399000607848,
+      "[0.1, 0.1, 1.0]": 3.7996926002917286,
+      "[0.1, 0.1, 2.0]": 4.363219694360259,
+      "[0.1, 0.1, 4.0]": 4.577598456474185,
+      "[0.1, 1.0, 0.5]": 3.9296083999023277,
+      "[0.1, 1.0, 1.0]": 4.1433155685730085,
+      "[0.1, 1.0, 2.0]": 4.462805312466874,
+      "[0.1, 1.0, 4.0]": 4.582365042046254,
+      "[0.3, 0.1, 0.5]": 3.4039424865661956,
+      "[0.3, 0.1, 1.0]": 3.8749330929659784,
+      "[0.3, 0.1, 2.0]": 4.401010404403317,
+      "[0.3, 0.1, 4.0]": 4.580568575472012,
+      "[0.3, 1.0, 0.5]": 3.9727430666648784,
+      "[0.3, 1.0, 1.0]": 4.189323701397539,
+      "[0.3, 1.0, 2.0]": 4.484220690410909,
+      "[0.3, 1.0, 4.0]": 4.584000648184665
+    },
+    "cv": {
+      "folds": 4,
+      "repeats": 2,
+      "scheme": "label-stratified, seeded tiebreak, seed = repeat"
+    },
+    "slices": {
+      "train": 24,
+      "selection": 8,
+      "report": 8
+    },
+    "selection": {
+      "rmse": 3.038730783345402
+    },
+    "report": {
+      "rmse": 3.3774737131223542,
+      "mae": 2.721863613410981,
+      "spearman": 0.9285714285714287
+    },
+    "interval": {
+      "level": 0.8,
+      "offsets": [
+        -2.592413062714204,
+        4.677775384213297
+      ],
+      "source": "report-slice residuals",
+      "coverage": 0.625,
+      "coverage_ci95": [
+        0.30574239460262737,
+        0.8631557141764026
+      ],
+      "coverage_method": "quantiles from one seeded half, coverage on the other, both ways"
+    },
+    "calibrated": false,
+    "checksum": "96897a051fec3ce30e75f687d6c8bd33f0d5238adf327caa65d5384420c0659c",
+    "seconds": 0.026967099998728372,
+    "source": {
+      "kind": "examples",
+      "rows": 40,
+      "target": "target"
+    },
+    "split_hashes": [
+      [
+        "d28411c548e7846a71c14b35e3b62936cd3ec818b440b4271821c22740ce3bfd",
+        "8d271c156749834c88a9271a3a8e998cf4fedb6dd03a59247e8595061fa652b4",
+        "43a47b69bdcf9779404730c47b923606b97cc8bc2d60f3e41bbfb8e1960ccad0",
+        "8b7cc8f029066824e709b558ef1291dc83f4b1129f00b8fb280aead6423e0ec8",
+        "a9144cd59facd0cd415c01caabcceffea67125249eeb49e7081af59ed0ad5e08",
+        "e4e56d9290015a9faf388558c9f8613f1f8f21640bf7f05106449f5bbeef2bd6",
+        "fac08a9cf58adf311bcc2ff6aac14bd2490a3c7a01baac6d41f713e6a57d200d",
+        "0d26fe8f5f9cb1f147dfb11a8e60650a90d6f7c26c4770757c22c84bf0c06c48",
+        "e82cedd4bbcd62b210ce924da26eecf04b4f6d8bcd41a2c5d6f2c29541c18767",
+        "60390adb4d802f7d20b485ebfe56f5accf4ff8a05073272242611f57158aee4f",
+        "695e714c6d85e0440c1724c265d11de5618a67430137846efba6d6224a63277a",
+        "9d4436460fc40f3438c4beb6454dc839c3ef94f60a81a8948eeb9f53cd83a2bc",
+        "e6b63b0be93a7999f8cbb5f40d0faebb41300cc238f22e10729d684320f35d79",
+        "a001da341dd8363a70d322b03eebbf361e72dbc83c013e189315d216a7cad441",
+        "53d0fe03bc4634730caec77b99da6d394ff761f7461c55e97c8a23708dd49b9d",
+        "db2e0acbfbdf9bf678ea283b7cfeffdaee85446c8a1a0f8c1e7b346fb0346407",
+        "4da43d7407d871bbe3fb1fbd2ec2be02711eb4ccf218a8c373d55c5cbb90edf9",
+        "c5f670dcb28032ae27da3f2aff2feee1a29da9281150f38c2f6af7f3bcdf965b",
+        "f36f8146632c98de18fd4c59ced94593f29139b8d3fb7a3694877c9f694a0e3f",
+        "b8d22f66de48b501d7e77815b3379e91cd2cd6a535cee8cfac745aaf9734633d",
+        "4fc1bdb463002f50bb09c244085258bf9657d911cf15cba4e77d1c699c1773b7",
+        "6c69bfaad18724eb4182e4158c473075dd0834485d413d90ac86526a24c332c0",
+        "c06904b2618754767aee51c520e5eb18c4732e2b70eb8e64a04a2db50bfc7dac",
+        "580f1f7798dd58ed0eae5cb31f98498ca1f6d06045aeb66a88263ec8b88b0851"
+      ],
+      [
+        "8d1b22c8a91cfbf291bb659382e8d1479c65da155dbaa47273c6b6e4457bf2d3",
+        "80019a73c5aac13957cd190ddbe446430d6a80da8d690743a78563256f3d833d",
+        "3ddf7278a094bdad1593ab80912af09e06c657401f88a4ed2cf72ab7830eb89d",
+        "aa5e11344905d9034391725e2a6dc2fcac033d89b5106b9d2f7994573a91c65b",
+        "8528138ba24527a8963a43230bf164ef8ba1c6d460e6ac914d5edb34f4664911",
+        "70fc08e09b63545bf8bc824b053046bedcaa5112c5fdbb1db589b8364d4f44c9",
+        "82f2d0395f8f4b1a0f44411088fea7ff60105e648051784f9ee323351300c1f0",
+        "49bb15d5777fd4c47d829a47e5d3af4915709d476be066f6b40780f709054835"
+      ],
+      [
+        "6bab8d3cd56322a247131ed83689a6dca4ff1755893b0eb512a7dd4c10d8282f",
+        "d9e3875129a1cbd757c6fc7c82bebfcebba0919c4f1f0b381ae60e6f06505d84",
+        "a766ac82fa90afb94aa61d6fc0fb3484262aa6b8db28274f104e5f4d4c82f2d6",
+        "bedb3904ee78b316381c6781ab0f4621c525eee25989ff976a867f5b18978a41",
+        "085880b9d0b077912ce1bd2a8555a8954181bf1100f8dd9b711aa188ee8b458e",
+        "e2d7e799d4755b850e7e9860e9cf0fdd9e2ed9c74a6ec36a058d8ae64de8af69",
+        "4d883d9b51cf6a559c927edf09cbac0b6058a800f0e1ed174dc7b04e8e3e67b7",
+        "366f5d11b5ed2943a6de536c5ec00912116032ddec2306eda0ac9469ba8fc0c8"
+      ]
+    ]
+  },
+  "tag": {
+    "profile": "venn-1",
+    "revision": "f9972ac22e696a105c482202646979e33e4b5a1e",
+    "representation": "text-classification",
+    "dimensions": 768,
+    "fields": []
+  },
+  "revision": "f9972ac22e696a105c482202646979e33e4b5a1e",
+  "profile": "venn-1",
+  "fields": false,
+  "extended": true,
+  "prompt": "Classification",
+  "inputs": [
+    "log_chars"
+  ],
+  "text_only": true,
+  "head_scalars": {
+    "form": "kernel_ridge",
+    "mu": 2.236219386652794,
+    "gamma": 0.5,
+    "intercept": null,
+    "scale": 0.03,
+    "inputs": [
+      "log_chars"
+    ],
+    "offsets": [
+      -2.592413062714204,
+      4.677775384213297
+    ],
+    "calibrated": false
+  },
+  "weights": "regression_family_kernel-inputs"
+}

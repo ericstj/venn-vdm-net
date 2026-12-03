@@ -1,0 +1,10 @@
+.vs/
+bin/
+obj/
+artifacts/
+.models/
+.venv/
+__pycache__/
+TestResults/
+tests/**/models/
+BenchmarkDotNet.Artifacts/

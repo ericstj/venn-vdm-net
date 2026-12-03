@@ -1,0 +1,158 @@
+{
+  "name": "regression-inputs",
+  "objective": "regress",
+  "form": "ridge",
+  "report": {
+    "objective": "regress",
+    "form": "ridge",
+    "alpha": 0.01,
+    "gamma": null,
+    "input_scale": 0.3,
+    "inputs": [
+      "log_words",
+      "log_chars"
+    ],
+    "cv_rmse_by_setting": {
+      "[0.03, 0.01, null]": 2.385795799640032,
+      "[0.03, 0.1, null]": 2.5087359068775967,
+      "[0.03, 1.0, null]": 3.322222433587785,
+      "[0.03, 10.0, null]": 4.793808137102537,
+      "[0.03, 100.0, null]": 5.258329399485767,
+      "[0.03, 1000.0, null]": 5.315368846351708,
+      "[0.1, 0.01, null]": 2.36646396922376,
+      "[0.1, 0.1, null]": 2.4937303072128083,
+      "[0.1, 1.0, null]": 3.3243704342918092,
+      "[0.1, 10.0, null]": 4.797794268150742,
+      "[0.1, 100.0, null]": 5.258885076544581,
+      "[0.1, 1000.0, null]": 5.315426391628034,
+      "[0.3, 0.01, null]": 2.3577785477877273,
+      "[0.3, 0.1, null]": 2.4895394452713657,
+      "[0.3, 1.0, null]": 3.3486431747897356,
+      "[0.3, 10.0, null]": 4.827000921660007,
+      "[0.3, 100.0, null]": 5.263658651668249,
+      "[0.3, 1000.0, null]": 5.315931087887417
+    },
+    "cv": {
+      "folds": 5,
+      "repeats": 3,
+      "scheme": "label-stratified, seeded tiebreak, seed = repeat"
+    },
+    "slices": {
+      "train": 24,
+      "selection": 8,
+      "report": 8
+    },
+    "selection": {
+      "rmse": 2.9308080245010992
+    },
+    "report": {
+      "rmse": 2.6287969353776917,
+      "mae": 2.1877139435766746,
+      "spearman": 1.0
+    },
+    "interval": {
+      "level": 0.8,
+      "offsets": [
+        -2.3768433561025777,
+        3.778427615350649
+      ],
+      "source": "report-slice residuals",
+      "coverage": 0.0,
+      "coverage_ci95": [
+        0.0,
+        0.32440756488388023
+      ],
+      "coverage_method": "quantiles from one seeded half, coverage on the other, both ways"
+    },
+    "calibrated": false,
+    "checksum": "9f7efaac23af1147d94c81c84e6d7912acdc76b68c16e3b80765bde89ffceeaa",
+    "seconds": 141.43363370000588,
+    "source": {
+      "kind": "examples",
+      "rows": 40,
+      "target": "target"
+    },
+    "split_hashes": [
+      [
+        "2f0901bf9bb87369b0989a877bb0baee31e9a89c1736e2d7bfa6b5426b51b1ad",
+        "603c166cc5df55e1811c9a1a4085f0ab8aebfc8cd64997cb6a0053128769b20e",
+        "3f0086b6d6c264e6afd6c1c2ee7f86b4da492f0c3c14819dac6b4a2a759d8cb7",
+        "fe8629f78fa5e11cddde4fcc89a11b0e3570575a9095e827997d4ab787b1a0b5",
+        "932d3939bcbb3cac52e22a2355bde509251d43aa75a2d2b43d6a24f9d55ad5d0",
+        "223d2bd8f332a1e0363d38aa8b378204b019e62ffde16a080c7cf9998d249373",
+        "d2cb9f86d73dfde2a69a6f6cdc131f1cfd60539d9f7a84fb5658276b05f2cbd9",
+        "b8fa2c5f407381f90bd84f7cd3646cfc94bc08c38923f695c73f2d535fb5046c",
+        "f302812eb17e9affcc1a1e6de755586451a92d48836346b5321a9981439cf6cf",
+        "a6f2af9c53e38f2d6c7106df8fe19e827519c5f2b4219eb1eb418d9959cddc92",
+        "3d1f603460d540f2a2f5286095abef8adeaea2e24a57da0459d90744b6280ce6",
+        "9db53abf1d2196e3f461ae22b03f5619ec05dafb799685a9cd5efe4dd7b6caa9",
+        "bd37381fccac24e0ce9b2f097f507e1287755b8f5b1f16c6069d2ac36be069cf",
+        "1e15f5fa1ccd08927b288cabc16f58705c5fee3b7da91c2b6c61fc7ae83835c5",
+        "bfe58a5e5152140ed6451b27cda5265676bbca7b966eb8f0fd7cc4081008105a",
+        "82d8e7df822f9d8ef13b1d7043548f09aff0ebe7b89ad6bd2df7978df004bcae",
+        "de3986e592b16cc69d4a81a6065415e2fc504f711d8fba5292f7feeb3c5e7b8e",
+        "5df8aa36309306d9e71784ed9156eb8fa5e0af91a8eb0763920dde187c33dca5",
+        "26bdc8cd33db6a96f28fd93d87be8962e2727463b600f735e5c1f671f4e1166b",
+        "79ecc78d21a324d15fe2ed1291804e67844c71d62cfa591758ba76f653d7ab5d",
+        "a7162fc98382e6d4c8649d6cd8b126cc735b1aedb6d4281ba940a406ac93d8fa",
+        "102bbac48503dfb26eea4c52be8e2c21dc3c18525ddec76a141df8e19465b543",
+        "f1a712e9d399791416d3187f5120805d02c36a0afa36fbd7ded8f4ff1bd203f4",
+        "e96c6238dd0aaf6c7d3aac3eebcc37ab4ca12c231c754d4942c6fee64cff8ca1"
+      ],
+      [
+        "f1d78ab8a481a9475aa5099ea90d203c651933ddd919b39fa00edaf3efae93f6",
+        "967b47257130e28f2edd9fb94559fde633a5f6c3bdd0408af56009c4f1a75a58",
+        "0b91de841945be836d537d2db6004dca76e94cd2dcb1d1c08a5a750dbb463779",
+        "ec394f900f3f19caed7ac6e1de40cdf23a205137b2b82030199dc3fe81c6411f",
+        "c6508ccf45f96684cf6f14504eea207dcd5c0c370675a8581b63ab8cf9a3b647",
+        "8f2f69fe31e2fa7f7dec21020835818b3efd9cac6a8027f2bcef496e8f845c61",
+        "31deabd9f3b7add3e753ee2ff2a854081220dbe2fb49a84ef570264bd5fdf9b5",
+        "5c77f5826f046f303bce47b638f7d74b5a95b77c7ef95efffef8f132d49c2420"
+      ],
+      [
+        "9009b8330c1b3490a923d2bea380d9e0333c95d2ebf2cfb8e0b17a305ec596dc",
+        "3157646fed0f8a964fe739d3e1cd63b07a339e8b94e2f815ae0b6e0cffa0da63",
+        "6920ba58f822cbfe6120a1adc449ddc2114b6855200ed4d0c58fa772556c8f6c",
+        "bfa5c073d2b61ca999472b8241718cafc58e4ac28fb41efa6894df804f826f65",
+        "53809bca7f7daaa7602085e2d953e755af671c12dce3c3d5e00c398eaea47eec",
+        "f26b8d73f87e6dd1573bc8ddc5cf759b658d428f8a15976301cb311dc3dd2412",
+        "0f88f090cc421db88f72218948e8679944cdb5da99165216233a42965afb8502",
+        "364cee49f3ffc5fb4a68cc3d6889dab387adfcb5c9e5b13becb85969a721881a"
+      ]
+    ]
+  },
+  "tag": {
+    "profile": "venn-1",
+    "revision": "f9972ac22e696a105c482202646979e33e4b5a1e",
+    "representation": "text-classification",
+    "dimensions": 768,
+    "fields": []
+  },
+  "revision": "f9972ac22e696a105c482202646979e33e4b5a1e",
+  "profile": "venn-1",
+  "fields": false,
+  "extended": true,
+  "prompt": "SentenceSimilarity",
+  "inputs": [
+    "log_words",
+    "log_chars"
+  ],
+  "text_only": true,
+  "head_scalars": {
+    "form": "ridge",
+    "mu": null,
+    "gamma": null,
+    "intercept": 1.0571859490494802,
+    "scale": 0.3,
+    "inputs": [
+      "log_words",
+      "log_chars"
+    ],
+    "offsets": [
+      -2.3768433561025777,
+      3.778427615350649
+    ],
+    "calibrated": false
+  },
+  "weights": "regression_family_inputs"
+}

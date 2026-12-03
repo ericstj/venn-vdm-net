@@ -1,0 +1,102 @@
+{
+  "name": "regression-ridge-cv",
+  "objective": "regress",
+  "form": "ridge",
+  "report": {
+    "objective": "regress",
+    "form": "ridge",
+    "alpha": 0.5,
+    "cv_rmse_by_alpha": {
+      "0.5": 2.9893122899535913,
+      "5.0": 4.303543474808557
+    },
+    "cv": {
+      "folds": 3,
+      "repeats": 2,
+      "scheme": "label-stratified, seeded tiebreak, seed = repeat"
+    },
+    "slices": {
+      "train": 24,
+      "selection": 6,
+      "report": 0
+    },
+    "selection": {
+      "rmse": 3.9465160649171183
+    },
+    "report": null,
+    "interval": {
+      "level": 0.8,
+      "offsets": [
+        -2.8517399254672355,
+        3.8813513116897154
+      ],
+      "source": "cross-validated train residuals (no report slice was given)",
+      "coverage": 0.625,
+      "coverage_ci95": [
+        0.42709962442674276,
+        0.7884063244045122
+      ],
+      "coverage_method": "quantiles from one seeded half, coverage on the other, both ways"
+    },
+    "calibrated": false,
+    "checksum": "894b95a8b50126ab29d56659c0e0586a71d27cac6d4fa3c68293e97bc9578140",
+    "seconds": 0.5137484000006225,
+    "source": {
+      "kind": "examples",
+      "rows": 30,
+      "target": "target"
+    },
+    "split_hashes": [
+      [
+        "77389f907c44edbddb2b571a4c2379552a90aa031b61e294696e9844a7d78cd8",
+        "30e3c5374e8eeaed2e19b09019fdc2ea9e1b668b77f1f2110d5b1e4a51d9f39f",
+        "cbd3a6ee75e6fe900909f54077fd2858d6b6477b4388747e46c4778c04f15beb",
+        "4fae49e6e31aae0d7ca40974b8de9881beef20250f0fe6a6db0c0dd7cce3d075",
+        "edc0165adf3404c9d6309db2d49bfe16a9eb1f04cffec415ead85a86cc55daa7",
+        "6223a54084fd83c6af64917b2321c0c961c330744dfb455f6a58b412bfb8d61f",
+        "9ac9b34704f9980526c213eeeda93563d6f74234880844430f1710aa9e49cb92",
+        "295d4d0e0fba915ebde9bdb88aea58a8860a8827d2367ba4eddb3fb3278c5d5c",
+        "b30afb199bd2a1db03849b646b6f2d15e74c05f6059baed1c2fabadfd0f58ef1",
+        "b4d157c35ea70c59a2d7799495f479735b2b8b09f6eb604bbe2993fbc3a2b0fd",
+        "91ed3be49dfe0f6beab545f91a0d42bed49e3fe0c0c7e2938609a73f78e80eeb",
+        "6563c5a20075e30c1cd25c7b3012213969918f536ecdefae5292795e0d12680d",
+        "2ffe3cf3f8a1c60b79027b6d4fb065590847e35c94feb339c20e0814eace692f",
+        "db1a59486a507dd04d42791fe10681cab7f0ad1bfa1d61bfba6d919b45742cae",
+        "d6f736d252d9486169de9c31608ad27e176c83d188d57d93be1dda165c0baa9a",
+        "e9c0d24e7ab127b01402851bd61810c0e13ab66a723398968b40829018309e1b",
+        "f3874d0cceb8852e295f914c2aa89335f85ef1fece0a99b5bf0ccf0bfc477391",
+        "1d46ae14d986cd91ded76774e086cda7447f1b6be408d692876b7bdf852470ff",
+        "b340e685fde22c9dba979d137669dc9ef4feb36bb59e73c96bde613d1b2d8e80",
+        "c02326863ce10fa08aa240bdbd96c28dd5c5d4205ab0fcb9f804dd98794d387d",
+        "5b968a49697e0e86481409051df167f4a033088aaf4320a6df9ffe27c344971e",
+        "e69f1a9aaf1e59d9b76b8bfb44f25eba40693f397e2cc987e563c048ba49dddb",
+        "855ff9289b355d30cf2e08cadcedc8d5790fc9b797d2165b98f3fa76a52f65cf",
+        "783ef817f5ec42886790cde32bc279c7ca0d1609e5b476e7cfd480b618114b1e"
+      ],
+      [
+        "3e96a9a52277d7cc587fca9698c79004664edee039c8dfb7e2efda89da93fcf5",
+        "84c8f7035db0edc0a02fda7c220efc5a1aca6ab08e21f6054f0c594bdddf23da",
+        "f37710505349284684bef5d027acc1c8d1e813f466ea0dfef7e2ed6fb1b20057",
+        "8901c26f06224453a06dc03a24ad4e076be5297a31eac606e6d3b7ffdd3797ea",
+        "d4d1c7bcd0e3be9e2039efb02b703d3f045824418ff6d17b7343c563a6c54077",
+        "76e9382f424cd606b4027417db563937b93ad76cb793657429fea7539e7d0b0b"
+      ],
+      []
+    ]
+  },
+  "tag": {
+    "profile": "venn-1",
+    "revision": "f9972ac22e696a105c482202646979e33e4b5a1e",
+    "representation": "text-classification",
+    "dimensions": 768,
+    "fields": []
+  },
+  "revision": "f9972ac22e696a105c482202646979e33e4b5a1e",
+  "profile": "venn-1",
+  "fields": false,
+  "extended": false,
+  "prompt": "Classification",
+  "inputs": [],
+  "text_only": false,
+  "weights": "regression_family_ridge-cv"
+}
