@@ -1,0 +1,143 @@
+using System.Collections;
+using System.Data;
+using System.Data.Common;
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using VennNet;
+using Xunit;
+
+namespace VennNetTests;
+
+public class PgVectorOutcomeAdapterTests
+{
+    private static readonly VectorTag Tag = new("experimental:test", new string('a', 40), "test", 2);
+
+    [Fact]
+    public void SearchesWithParameterizedPrefiltersAndReadsEvidence()
+    {
+        using var connection = new RecordingConnection();
+        var adapter = new PgVectorOutcomeAdapter(connection, "cases", Tag);
+        CultureInfo previous = CultureInfo.CurrentCulture;
+        IReadOnlyDictionary<string, IReadOnlyList<IReadOnlyList<OutcomeEvidence>>> results;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+            results = adapter.Search([new float[] { 1, 0.25f }, new float[] { 0.5f, 1 }], ["a", "b"], 2,
+                new Dictionary<string, object?> { ["region"] = "east' OR true --", ["deleted"] = null, ["count"] = (ushort)3 });
+        }
+        finally { CultureInfo.CurrentCulture = previous; }
+
+        Assert.Equal(4, connection.Commands.Count);
+        Assert.Equal("a-id", results["a"][0][0].Id);
+        Assert.Equal(0.25, results["a"][0][0].Distance);
+        Assert.Equal(4.5, results["b"][1][0].Outcome);
+        foreach (var command in connection.Commands)
+        {
+            Assert.Contains("\"region\" IS NOT DISTINCT FROM @filter0", command.Sql);
+            Assert.Contains("\"deleted\" IS NULL", command.Sql);
+            Assert.Contains("\"count\" IS NOT DISTINCT FROM @filter1", command.Sql);
+            Assert.Contains("ORDER BY \"embedding\" <-> CAST(@query AS vector) LIMIT @limit", command.Sql);
+            Assert.DoesNotContain("east' OR true --", command.Sql);
+            Assert.Equal("east' OR true --", command.Parameters["@filter0"]);
+            Assert.Equal(3, command.Parameters["@filter1"]);
+            Assert.Equal(2, command.Parameters["@limit"]);
+        }
+        Assert.Equal("[1,0.25]", connection.Commands[0].Parameters["@query"]);
+        Assert.Equal("[0.5,1]", connection.Commands[1].Parameters["@query"]);
+        Assert.Equal("b", connection.Commands[2].Parameters["@option"]);
+    }
+
+    [Fact]
+    public void InvalidBatchIsRejectedBeforeAnyDatabaseCommand()
+    {
+        using var connection = new RecordingConnection();
+        var adapter = new PgVectorOutcomeAdapter(connection, "cases", Tag);
+        Assert.Throws<ArgumentException>(() => adapter.Search([new float[] { 1, 0 }, new float[] { 0, 0 }], ["a"], 2));
+        Assert.Throws<ArgumentException>(() => adapter.Search([new float[] { 1, 0 }], ["a"], 2,
+            new Dictionary<string, object?> { ["bad;--"] = 1 }));
+        Assert.Empty(connection.Commands);
+    }
+
+    private sealed class RecordingConnection : DbConnection
+    {
+        public List<(string Sql, Dictionary<string, object> Parameters)> Commands { get; } = [];
+        [AllowNull]
+        public override string ConnectionString { get; set; } = string.Empty;
+        public override string Database => "test";
+        public override string DataSource => "test";
+        public override string ServerVersion => "test";
+        public override ConnectionState State => ConnectionState.Open;
+        public override void ChangeDatabase(string databaseName) => throw new NotSupportedException();
+        public override void Close() { }
+        public override void Open() { }
+        protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel) => throw new NotSupportedException();
+        protected override DbCommand CreateDbCommand() => new RecordingCommand(this);
+    }
+
+    private sealed class RecordingCommand(RecordingConnection connection) : DbCommand
+    {
+        private readonly RecordingParameters _parameters = new();
+        [AllowNull]
+        public override string CommandText { get; set; } = string.Empty;
+        public override int CommandTimeout { get; set; }
+        public override CommandType CommandType { get; set; }
+        public override bool DesignTimeVisible { get; set; }
+        public override UpdateRowSource UpdatedRowSource { get; set; }
+        protected override DbConnection? DbConnection { get => connection; set => throw new NotSupportedException(); }
+        protected override DbParameterCollection DbParameterCollection => _parameters;
+        protected override DbTransaction? DbTransaction { get; set; }
+        public override void Cancel() => throw new NotSupportedException();
+        public override int ExecuteNonQuery() => throw new NotSupportedException();
+        public override object ExecuteScalar() => throw new NotSupportedException();
+        public override void Prepare() { }
+        protected override DbParameter CreateDbParameter() => new RecordingParameter();
+        protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
+        {
+            var values = _parameters.Cast<DbParameter>().ToDictionary(parameter => parameter.ParameterName, parameter => parameter.Value!);
+            connection.Commands.Add((CommandText, values));
+            using var table = new DataTable();
+            table.Columns.Add("id", typeof(string));
+            table.Columns.Add("outcome", typeof(double));
+            table.Columns.Add("distance", typeof(double));
+            table.Rows.Add(values["@option"] + "-id", 4.5, 0.25);
+            return table.CreateDataReader();
+        }
+    }
+
+    private sealed class RecordingParameter : DbParameter
+    {
+        public override DbType DbType { get; set; }
+        public override ParameterDirection Direction { get; set; }
+        public override bool IsNullable { get; set; }
+        [AllowNull] public override string ParameterName { get; set; } = string.Empty;
+        [AllowNull] public override string SourceColumn { get; set; } = string.Empty;
+        public override object? Value { get; set; }
+        public override bool SourceColumnNullMapping { get; set; }
+        public override int Size { get; set; }
+        public override void ResetDbType() { }
+    }
+
+    private sealed class RecordingParameters : DbParameterCollection
+    {
+        private readonly List<DbParameter> _items = [];
+        public override int Count => _items.Count;
+        public override object SyncRoot => ((ICollection)_items).SyncRoot;
+        public override int Add(object value) { _items.Add((DbParameter)value); return _items.Count - 1; }
+        public override void AddRange(Array values) { foreach (object value in values) Add(value); }
+        public override void Clear() => _items.Clear();
+        public override bool Contains(object value) => _items.Contains((DbParameter)value);
+        public override bool Contains(string value) => IndexOf(value) >= 0;
+        public override void CopyTo(Array array, int index) => ((ICollection)_items).CopyTo(array, index);
+        public override IEnumerator GetEnumerator() => _items.GetEnumerator();
+        public override int IndexOf(object value) => _items.IndexOf((DbParameter)value);
+        public override int IndexOf(string parameterName) => _items.FindIndex(item => item.ParameterName == parameterName);
+        public override void Insert(int index, object value) => _items.Insert(index, (DbParameter)value);
+        public override void Remove(object value) => _items.Remove((DbParameter)value);
+        public override void RemoveAt(int index) => _items.RemoveAt(index);
+        public override void RemoveAt(string parameterName) => RemoveAt(IndexOf(parameterName));
+        protected override DbParameter GetParameter(int index) => _items[index];
+        protected override DbParameter GetParameter(string parameterName) => _items[IndexOf(parameterName)];
+        protected override void SetParameter(int index, DbParameter value) => _items[index] = value;
+        protected override void SetParameter(string parameterName, DbParameter value) => _items[IndexOf(parameterName)] = value;
+    }
+}

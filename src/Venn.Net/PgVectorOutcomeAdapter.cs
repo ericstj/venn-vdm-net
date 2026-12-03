@@ -62,29 +62,36 @@ public sealed class PgVectorOutcomeAdapter : IOutcomeAdapter
             int filterIndex = 0;
             foreach ((string key, object? value) in filters)
             {
-                filterSql += $" AND {QuoteIdentifier(key, nameof(filters))} IS NOT DISTINCT FROM @filter{filterIndex}";
-                filterValues.Add(ValidateFilterValue(value));
-                filterIndex++;
+                string column = QuoteIdentifier(key, nameof(filters));
+                object? filterValue = ValidateFilterValue(value);
+                if (filterValue is null) filterSql += $" AND {column} IS NULL";
+                else
+                {
+                    filterSql += $" AND {column} IS NOT DISTINCT FROM @filter{filterIndex++}";
+                    filterValues.Add(filterValue);
+                }
             }
         }
 
+        string[] vectorLiterals = queries.Select(query =>
+        {
+            float[] vector = VectorMath.ValidateAndCopy(query, Tag.Dimensions, nameof(queries));
+            return "[" + string.Join(',', vector.Select(value => value.ToString("R", CultureInfo.InvariantCulture))) + "]";
+        }).ToArray();
+        string sql = $"SELECT {_id}, {_outcome}, ({_vector} <-> CAST(@query AS vector))^2 " +
+            $"FROM {_table} WHERE {_option} = @option{filterSql} " +
+            $"ORDER BY {_vector} <-> CAST(@query AS vector) LIMIT @limit";
         var result = new Dictionary<string, IReadOnlyList<IReadOnlyList<OutcomeEvidence>>>(options.Count, StringComparer.Ordinal);
         foreach (string option in options)
         {
             var rows = new IReadOnlyList<OutcomeEvidence>[queries.Count];
             for (int queryIndex = 0; queryIndex < queries.Count; queryIndex++)
             {
-                float[] query = VectorMath.ValidateAndCopy(queries[queryIndex], Tag.Dimensions, nameof(queries));
-                string vectorParameter = "@query";
-                string vectorLiteral = "[" + string.Join(',', query.Select(value => value.ToString("R", CultureInfo.InvariantCulture))) + "]";
-                string sql = $"SELECT {_id}, {_outcome}, ({_vector} <-> CAST({vectorParameter} AS vector))^2 " +
-                    $"FROM {_table} WHERE {_option} = @option{filterSql} " +
-                    $"ORDER BY {_vector} <-> CAST({vectorParameter} AS vector) LIMIT @limit";
                 using DbCommand command = _connection.CreateCommand();
                 command.CommandText = sql;
-                AddParameter(command, vectorParameter, vectorLiteral);
+                AddParameter(command, "@query", vectorLiterals[queryIndex]);
                 AddParameter(command, "@option", option);
-                for (int i = 0; i < filterValues.Count; i++) AddParameter(command, $"@filter{i}", filterValues[i] ?? DBNull.Value);
+                for (int i = 0; i < filterValues.Count; i++) AddParameter(command, $"@filter{i}", filterValues[i]!);
                 AddParameter(command, "@limit", k);
                 using DbDataReader reader = command.ExecuteReader();
                 var evidence = new List<OutcomeEvidence>(k);
@@ -117,7 +124,12 @@ public sealed class PgVectorOutcomeAdapter : IOutcomeAdapter
 
     private static object? ValidateFilterValue(object? value) => value switch
     {
-        null or string or bool or byte or sbyte or short or ushort or int or uint or long or ulong => value,
+        null or string or bool or short or int or long => value,
+        byte number => (short)number,
+        sbyte number => (short)number,
+        ushort number => (int)number,
+        uint number => (long)number,
+        ulong number => (decimal)number,
         float number when float.IsFinite(number) => number,
         double number when double.IsFinite(number) => number,
         _ => throw new ArgumentException("Filters must contain finite scalar values.", nameof(value)),
