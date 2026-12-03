@@ -26,9 +26,12 @@ Currently implemented:
 - Nearest-reference decisions, k-NN set membership, and centroid/k-NN outlier ranking.
 - Prepared-question batches, permutation-calibrated population-shift tests, paired
   counterfactual logit diagnostics, and logged-policy IPS/SNIPS estimates.
+- Content-addressed in-memory event history, external-reference history packets, and
+  pinned embedding profiles with vector-tag JSON interchange.
 
 This is not yet a complete port. Upstream index adapters, media, the HTTP API and CLI
-are not implemented.
+are not implemented. History is in-memory only, and the optional Trasgo-shaped packet
+stores references rather than event payloads.
 The reader uses an ONNX export rather than upstream's PyTorch reader;
 equivalence to the original PyTorch reader has not been established.
 
@@ -131,6 +134,19 @@ and shared-score drift; it does not establish semantic equivalence. `OffPolicy` 
 IPS, self-normalized IPS and effective sample size for logged actions. Those estimates
 require correctly recorded propensities, conditional exchangeability and policy overlap;
 the helper cannot validate those assumptions.
+
+## History and embedding profiles
+
+`EventHistory` stores append-only, single-parent branches in memory. Event IDs are
+SHA-256 hashes of Python-compatible canonical JSON, so identical records reuse an ID;
+`Get` and `Lineage` return detached JSON values. Provenance requires nonempty `source`
+and `revision` strings. This is not persistent storage, encryption or a causal model.
+
+`TrasgoHistory.Project` creates an optional reference packet for one lineage.
+`Resolve` verifies its metadata, lineage digest and event IDs against the original
+store; the packet cannot restore payloads on its own. `EmbedderProfile.Venn1` describes
+the pinned reader profile, while `VectorTag` validates compatible vector metadata and
+supports JSON serialization. Matching profile IDs do not imply vector alignment.
 
 ## Train a linear Choice head
 
