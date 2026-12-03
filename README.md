@@ -6,6 +6,7 @@ at upstream commit `f10c2c9`. It runs without a Python dependency.
 Currently implemented:
 
 - The published venn-1 cosine-abstention head, with prepared Choice, Score and Noul questions.
+- Persistent global temperature calibration per family and question kind.
 - An in-memory nearest-outcome store with vector tags, filtering and epsilon-greedy actions.
 - Text-only EmbeddingGemma 2 inference through ONNX Runtime, implementing
   `IEmbeddingGenerator<string, Embedding<float>>` in the separate `Venn.Net.EmbeddingGemma` project.
@@ -74,6 +75,23 @@ Console.WriteLine($"{answer.Answer}: {answer.Confidence}");
 
 Prepared questions copy their vectors and can be reused. `Score` returns an expected
 score conditional on not abstaining; `Noul` uses the upstream in-scope semantics.
+
+## Calibrate a question
+
+Fit a task-specific softmax temperature from 200..10,000 labeled logit rows, persist it,
+and supply it when answering. The registry uses upstream's `family/Choice` key format.
+
+```csharp
+var calibrations = new CalibrationRegistry(@"C:\models\calibrations.json");
+double temperature = calibrations.Fit("support-routing", calibrationLogits, targetIndices);
+DecisionResult answer = question.Choice(ticketVector,
+    temperature: calibrations.GetTemperature("support-routing", fallback: model.Temperature));
+```
+
+Use the `kind` argument to keep separate temperatures for `Choice`, `Score` or `Noul`;
+`IndexApply` uses the `Choice` calibration, as upstream does. `Delete` removes and
+persists a calibration. Calibration affects probabilities, but does not mark predictions
+as globally calibrated or change the model's generic temperature.
 
 To score many states, use the batch overloads. They return the same values as the
 single-state methods and run large batches as a blocked, multithreaded matrix multiply:
