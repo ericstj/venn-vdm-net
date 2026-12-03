@@ -29,6 +29,7 @@ Currently implemented:
 - Content-addressed in-memory event history, external-reference history packets, and
   pinned embedding profiles with vector-tag JSON interchange.
 - An HTTP client for the Decisions and tagged-vector batch endpoints.
+- A Decisions API translator for standard text Choice, Score and Noul questions.
 
 This is not yet a complete port. Upstream index adapters, media, the HTTP server and CLI
 are not implemented. History is in-memory only, and the optional Trasgo-shaped packet
@@ -70,13 +71,22 @@ using VennNet;
 
 using var http = new HttpClient();
 var client = new VennClient(http, "http://127.0.0.1:8000");
-JsonObject result = await client.DecideAsync(
-    JsonNode.Parse("{\"text\":\"Route this ticket\"}"),
-    new JsonObject { ["route"] = new JsonObject { ["type"] = "Choice" } });
+JsonObject result = await client.DecideAsync("Route this ticket",
+    new JsonObject
+    {
+        ["route"] = new JsonObject
+        {
+            ["type"] = "choice",
+            ["instructions"] = "Choose the ticket route",
+            ["criteria"] = new JsonObject { ["account"] = "Account access", ["billing"] = "Payment question" },
+        },
+    });
 ```
 
 The batch method accepts tagged vector states as JSON. Raw image-batch uploads are not
-implemented by this client.
+implemented by this client. `VennDecisionsApi` is the in-process translation layer for
+text Choice, Score and Noul questions; the HTTP host and extension/family question types
+are still unimplemented.
 
 ## Vector decisions
 

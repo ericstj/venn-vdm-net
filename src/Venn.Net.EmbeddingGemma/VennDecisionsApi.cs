@@ -1,0 +1,336 @@
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace VennNet;
+
+/// <summary>Translates text-based Decisions API requests into native Venn questions.</summary>
+/// <remarks>This first API surface supports the standard choice, score and noul question types.</remarks>
+public sealed class VennDecisionsApi
+{
+    private static readonly JsonSerializerOptions TextOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    private readonly VennModel _model;
+    private readonly Func<IReadOnlyList<string>, CancellationToken, Task<float[][]>> _embed;
+
+    /// <summary>Create an API translator with a batch text embedder.</summary>
+    public VennDecisionsApi(VennModel model,
+        Func<IReadOnlyList<string>, CancellationToken, Task<float[][]>> embed)
+    {
+        _model = model ?? throw new ArgumentNullException(nameof(model));
+        _embed = embed ?? throw new ArgumentNullException(nameof(embed));
+    }
+
+    /// <summary>Create an API translator using a text service's model and batch embedder.</summary>
+    public VennDecisionsApi(VennTextService textService)
+    {
+        ArgumentNullException.ThrowIfNull(textService);
+        _model = textService.Model;
+        _embed = textService.EmbedBatchAsync;
+    }
+
+    /// <summary>Translate and answer a standard text Decisions API request.</summary>
+    public async Task<JsonObject> DecideAsync(JsonObject request, bool returnVector = false,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        string? model = ReadString(request["model"]);
+        if (model is not ("venn-1" or "venn-latest" or "venn-preview"))
+            throw Error("decision_model", "Use venn-1", 400);
+        if (HasValue(request["assets"])) throw Error("assets_unsupported", "Referenced image assets are not supported", 400);
+        if (request["questions"] is not JsonObject questionObjects || questionObjects.Count is < 1 or > 32)
+            throw Error("question_limit", "Provide 1..32 named questions");
+        if (questionObjects.Any(pair => string.IsNullOrEmpty(pair.Key)))
+            throw Error("question_name", "Question names must be nonempty strings");
+
+        float[]? stateVector = TryVectorState(request["state"]);
+        int stateIndex = -1;
+        var texts = new List<string>();
+        if (stateVector is null) stateIndex = AddText(StateText(request["state"]), texts);
+        var mapped = new List<MappedQuestion>(questionObjects.Count);
+        foreach ((string name, JsonNode? node) in questionObjects)
+        {
+            if (node is not JsonObject question) throw Error("question_shape", "Each question must be an object");
+            mapped.Add(ParseQuestion(name, question, texts));
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        float[][] vectors = texts.Count == 0 ? [] : await _embed(texts, cancellationToken).ConfigureAwait(false);
+        if (vectors is null || vectors.Length != texts.Count || vectors.Any(vector => vector is null ||
+            vector.Length != VennModel.Dimensions || vector.Any(value => !float.IsFinite(value))))
+            throw new InvalidDataException("The embedding generator returned invalid venn-1 vectors.");
+        stateVector ??= vectors[stateIndex];
+
+        var answers = new JsonObject();
+        foreach (MappedQuestion question in mapped)
+        {
+            VennOption[] options = question.Criteria.Select((criterion, index) =>
+                new VennOption($"option-{index}", vectors[criterion.TextIndex])).ToArray();
+            PreparedQuestion prepared = _model.Prepare(vectors[question.InstructionsIndex], options);
+            answers[question.Name] = Answer(question, prepared, stateVector);
+        }
+
+        var venn = new JsonObject
+        {
+            ["profile"] = "venn-1",
+            ["reader"] = "google/embeddinggemma-2",
+            ["experimental_media"] = false,
+            ["vector_tag"] = VectorTag.Text.ToJsonObject(),
+            ["usage_note"] = "Local inference; token accounting is not instrumented",
+        };
+        if (returnVector) venn["vector"] = FloatArray(stateVector);
+        return new JsonObject
+        {
+            ["id"] = "venn-" + Guid.NewGuid().ToString("N"),
+            ["model"] = "venn-1",
+            ["provider"] = "Venn",
+            ["answers"] = answers,
+            ["usage"] = new JsonObject { ["input_tokens"] = 0, ["output_tokens"] = 0, ["cost"] = 0 },
+            ["venn"] = venn,
+        };
+    }
+
+    private static MappedQuestion ParseQuestion(string name, JsonObject question, List<string> texts)
+    {
+        string? kind = ReadString(question["type"]);
+        if (kind is not ("choice" or "score" or "noul"))
+            throw Error("question_type", "Use choice, score or noul");
+        if (HasValue(question["family"])) throw Error("family_unsupported", "Registered families are not available in this API");
+        string instructions = ReadQuestionText(question["instructions"], "Instructions are required", "instructions");
+        var criteria = new List<MappedCriterion>();
+        string[] labels;
+        bool hasNull = false;
+        if (kind == "score")
+        {
+            if (question["criteria"] is not JsonArray scoreCriteria || scoreCriteria.Count is < 1 or > 256)
+                throw Error("criteria", "Score criteria need 1..256 ordered levels");
+            var legend = new JsonObject();
+            for (int i = 0; i < scoreCriteria.Count; i++)
+            {
+                string label = i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                criteria.Add(new MappedCriterion(label,
+                    AddText(ReadQuestionText(scoreCriteria[i], "Criteria must be text or JSON", "criteria"), texts)));
+                legend[label] = scoreCriteria[i]?.DeepClone();
+            }
+            labels = criteria.Select(item => item.Label).ToArray();
+            return new MappedQuestion(name, kind, AddText(instructions, texts), labels, criteria.ToArray(), false, legend);
+        }
+        else
+        {
+            JsonObject criteriaObject;
+            if (kind == "noul" && question["criteria"] is null)
+                criteriaObject = new JsonObject { ["false"] = $"No. {instructions}", ["true"] = $"Yes. {instructions}" };
+            else if (question["criteria"] is JsonObject supplied) criteriaObject = supplied;
+            else throw Error("criteria", kind == "noul" ? "Noul criteria need true and false" : "Choice criteria need 1..256 named options");
+
+            if (criteriaObject.Count is < 1 or > 256 || criteriaObject.Any(pair => string.IsNullOrEmpty(pair.Key)))
+                throw Error("criteria", kind == "noul" ? "Noul criteria need true and false" : "Choice criteria need 1..256 named options");
+            if (kind == "noul" && (criteriaObject.Count != 2 || !criteriaObject.ContainsKey("true") || !criteriaObject.ContainsKey("false")))
+                throw Error("criteria", "Noul criteria need true and false");
+            string[] nullLabels = criteriaObject.Where(pair => pair.Value is null).Select(pair => pair.Key).ToArray();
+            if (nullLabels.Length > 0 && (kind != "choice" || nullLabels.Length != 1))
+                throw Error("criteria", "Only Choice accepts one null abstention criterion");
+            hasNull = nullLabels.Length == 1;
+            foreach ((string label, JsonNode? criterion) in criteriaObject)
+            {
+                if (criterion is null) continue;
+                string text = ReadQuestionText(criterion, "Criteria must be text or JSON", "criteria");
+                criteria.Add(new MappedCriterion(label, AddText(text, texts)));
+            }
+            if (criteria.Count == 0) throw Error("criteria", "Provide at least one described option");
+            labels = criteria.Select(item => item.Label).ToArray();
+        }
+        return new MappedQuestion(name, kind, AddText(instructions, texts), labels, criteria.ToArray(), hasNull,
+            question["criteria"]?.DeepClone());
+    }
+
+    private static JsonObject Answer(MappedQuestion question, PreparedQuestion prepared, float[] state)
+    {
+        DecisionResult decision = question.Kind switch
+        {
+            "choice" => prepared.Choice(state),
+            "score" => prepared.Score(state).Decision,
+            _ => prepared.Noul(state),
+        };
+        var probabilities = new double[question.Criteria.Length];
+        for (int i = 0; i < probabilities.Length; i++) probabilities[i] = decision.Probabilities[$"option-{i}"];
+        double noneProbability = decision.Probabilities["none"];
+        if (question.HasNull) probabilities = [.. probabilities, noneProbability];
+        double mass = probabilities.Sum();
+        if (!(mass > 0) || !double.IsFinite(mass))
+            throw Error("decision_distribution", "No finite option probability mass", 500);
+        for (int i = 0; i < probabilities.Length; i++) probabilities[i] /= mass;
+        string[] labels = question.HasNull ? [.. question.Labels, question.NullLabel!] : question.Labels;
+        var distribution = new JsonObject();
+        for (int i = 0; i < labels.Length; i++) distribution[labels[i]] = probabilities[i];
+        var metadata = new JsonObject
+        {
+            ["calibrated"] = decision.Calibrated,
+            ["none_probability"] = noneProbability,
+            ["abstained"] = decision.Answer == "none",
+            ["probabilities_conditioned_on_not_none"] = !question.HasNull,
+        };
+        if (question.Kind == "noul")
+            return new JsonObject { ["type"] = "noul", ["noul"] = distribution["true"]!.DeepClone(), ["venn"] = metadata };
+        double confidence = probabilities.Max();
+        if (question.Kind == "score")
+        {
+            double score = 0;
+            for (int i = 0; i < probabilities.Length; i++) score += probabilities[i] * i;
+            metadata["experimental"] = true;
+            var result = new JsonObject
+            {
+                ["type"] = "score",
+                ["score"] = score,
+                ["confidence"] = confidence,
+                ["probabilities"] = distribution,
+                ["legend"] = question.CriteriaJson?.DeepClone(),
+                ["venn"] = metadata,
+            };
+            return result;
+        }
+        int best = 0;
+        for (int i = 1; i < probabilities.Length; i++) if (probabilities[i] > probabilities[best]) best = i;
+        return new JsonObject
+        {
+            ["type"] = "choice",
+            ["choice"] = labels[best],
+            ["confidence"] = confidence,
+            ["probabilities"] = distribution,
+            ["venn"] = metadata,
+        };
+    }
+
+    private static float[]? TryVectorState(JsonNode? state)
+    {
+        if (state is not JsonObject obj || !obj.ContainsKey("vector")) return null;
+        if (obj["vector"] is not JsonArray values) throw Error("decision_state", "Provide a finite 768-dimensional vector");
+        CheckProfile(obj);
+        var vector = new float[values.Count];
+        for (int i = 0; i < vector.Length; i++)
+        {
+            if (values[i] is not JsonValue json || !TryNumber(json, out double value) ||
+                !double.IsFinite(value) || !float.IsFinite(vector[i] = (float)value))
+                throw Error("decision_state", "Provide a finite 768-dimensional vector");
+        }
+        if (vector.Length != VennModel.Dimensions) throw Error("decision_state", "Provide a finite 768-dimensional vector");
+        double squaredNorm = 0;
+        foreach (float component in vector) squaredNorm += (double)component * component;
+        if (squaredNorm <= 1e-24) throw Error("decision_state", "State vectors must be nonzero");
+        return vector;
+    }
+
+    private static string StateText(JsonNode? state)
+    {
+        if (state is JsonValue value && value.TryGetValue<string>(out string? text))
+            return string.IsNullOrEmpty(text) ? throw Error("decision_text", "Text must not be empty") : text;
+        if (state is not (JsonObject or JsonArray)) throw Error("decision_text", "Use text or a JSON object or array");
+        if (state is JsonObject media && (media.ContainsKey("image") || media.ContainsKey("audio")))
+            throw Error("experimental_media", "Raw media states are not implemented by this API", 400);
+        if (HasTypedMedia(state)) throw Error("media_parts_unsupported", "Use text or a single raw media state", 400);
+        if (state is JsonObject stateObject && stateObject.ContainsKey("text"))
+        {
+            CheckProfile(stateObject);
+            if (stateObject["text"] is not JsonValue stateText || !stateText.TryGetValue<string>(out string? textValue))
+                throw Error("decision_text", "Text must not be empty");
+            return string.IsNullOrEmpty(textValue) ? throw Error("decision_text", "Text must not be empty") : textValue;
+        }
+        return Sort(state).ToJsonString(TextOptions);
+    }
+
+    private static void CheckProfile(JsonObject state)
+    {
+        string? profile = state.ContainsKey("profile") ? ReadString(state["profile"]) : "venn-1";
+        string? revision = state.ContainsKey("revision") ? ReadString(state["revision"]) : VectorTag.Venn1Revision;
+        if (profile != EmbedderProfile.Venn1.Id || revision != EmbedderProfile.Venn1.Revision)
+            throw Error("decision_profile", "Re-embed and re-register to migrate profiles", 400);
+    }
+
+    private static string ReadQuestionText(JsonNode? value, string error, string code)
+    {
+        if (value is JsonValue json && json.TryGetValue<string>(out string? text))
+            return string.IsNullOrEmpty(text) ? throw Error("decision_text", "Text must not be empty") : text;
+        if (value is JsonObject or JsonArray)
+        {
+            if (HasTypedMedia(value)) throw Error("media_parts_unsupported", "Typed media parts cannot be serialized as text", 400);
+            return Sort(value).ToJsonString(TextOptions);
+        }
+        throw Error(code, error);
+    }
+
+    private static bool HasTypedMedia(JsonNode? node)
+    {
+        if (node is JsonArray array) return array.Any(HasTypedMedia);
+        if (node is not JsonObject obj) return false;
+        string? type = ReadString(obj["type"]);
+        return type is not null && new[] { "image", "image_url", "audio", "input_audio", "image_ref" }
+            .Any(key => type == key && obj.ContainsKey(key)) || obj.Any(pair => HasTypedMedia(pair.Value));
+    }
+
+    private static JsonNode Sort(JsonNode node)
+    {
+        if (node is JsonArray array) return new JsonArray(array.Select(child => child is null ? null : Sort(child)).ToArray());
+        if (node is JsonObject obj)
+        {
+            var sorted = new JsonObject();
+            foreach ((string key, JsonNode? value) in obj.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+                sorted[key] = value is null ? null : Sort(value);
+            return sorted;
+        }
+        return node.DeepClone();
+    }
+
+    private static JsonArray FloatArray(IEnumerable<float> values)
+        => new(values.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray());
+
+    private static string? ReadString(JsonNode? value)
+        => value is JsonValue json && json.TryGetValue<string>(out string? text) ? text : null;
+
+    private static bool TryNumber(JsonValue value, out double result)
+    {
+        if (value.TryGetValue<double>(out result)) return true;
+        if (value.TryGetValue<float>(out float single)) { result = single; return true; }
+        if (value.TryGetValue<decimal>(out decimal decimalValue)) { result = (double)decimalValue; return true; }
+        if (value.TryGetValue<long>(out long longValue)) { result = longValue; return true; }
+        if (value.TryGetValue<ulong>(out ulong unsignedValue)) { result = unsignedValue; return true; }
+        result = 0;
+        return false;
+    }
+
+    private static bool HasValue(JsonNode? value)
+        => value switch
+        {
+            null => false,
+            JsonArray array => array.Count > 0,
+            JsonObject obj => obj.Count > 0,
+            JsonValue json when json.TryGetValue<bool>(out bool boolean) => boolean,
+            JsonValue json when json.TryGetValue<string>(out string? text) => !string.IsNullOrEmpty(text),
+            _ => true,
+        };
+
+    private static int AddText(string value, List<string> texts)
+    {
+        int index = texts.Count;
+        texts.Add(value);
+        return index;
+    }
+
+    private static VennDecisionApiException Error(string code, string message, int status = 400)
+        => new(code, message, status);
+
+    private sealed record MappedCriterion(string Label, int TextIndex);
+    private sealed record MappedQuestion(string Name, string Kind, int InstructionsIndex, string[] Labels,
+        MappedCriterion[] Criteria, bool HasNull, JsonNode? CriteriaJson)
+    {
+        public string? NullLabel => CriteriaJson is JsonObject criteria
+            ? criteria.FirstOrDefault(pair => pair.Value is null).Key : null;
+    }
+}
+
+/// <summary>A Decisions API contract error with an HTTP-compatible code and status.</summary>
+public sealed class VennDecisionApiException(string code, string message, int status) : Exception(message)
+{
+    /// <summary>Stable error code for the client response.</summary>
+    public string Code { get; } = code;
+    /// <summary>HTTP status code associated with the error.</summary>
+    public int Status { get; } = status;
+}

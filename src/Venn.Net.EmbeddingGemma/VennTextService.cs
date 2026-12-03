@@ -16,6 +16,15 @@ public sealed class VennTextService
         _embeddings = embeddings ?? throw new ArgumentNullException(nameof(embeddings));
     }
 
+    internal VennModel Model => _model;
+
+    /// <summary>Embed a batch of texts with the classification reader used by this service.</summary>
+    public Task<float[][]> EmbedBatchAsync(IReadOnlyList<string> texts, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(texts);
+        return EmbedAsync(texts.ToArray(), cancellationToken);
+    }
+
     /// <summary>Embed instructions and option descriptions once, then return a reusable vector-native question.</summary>
     public async Task<PreparedQuestion> PrepareAsync(string instructions, IReadOnlyList<VennTextOption> options,
         CancellationToken cancellationToken = default)
