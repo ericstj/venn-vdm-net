@@ -56,9 +56,10 @@ public sealed class VennDecisionsApi
         cancellationToken.ThrowIfCancellationRequested();
         float[][] vectors = texts.Count == 0 ? [] : await _embed(texts, cancellationToken).ConfigureAwait(false);
         if (vectors is null || vectors.Length != texts.Count || vectors.Any(vector => vector is null ||
-            vector.Length != VennModel.Dimensions || vector.Any(value => !float.IsFinite(value))))
+            vector.Length != VennModel.Dimensions || vector.Any(value => !float.IsFinite(value)) || NormSquared(vector) <= 1e-24))
             throw new InvalidDataException("The embedding generator returned invalid venn-1 vectors.");
         stateVector ??= vectors[stateIndex];
+        Normalize(stateVector);
 
         var answers = new JsonObject();
         foreach (MappedQuestion question in mapped)
@@ -213,10 +214,21 @@ public sealed class VennDecisionsApi
                 throw Error("decision_state", "Provide a finite 768-dimensional vector");
         }
         if (vector.Length != VennModel.Dimensions) throw Error("decision_state", "Provide a finite 768-dimensional vector");
-        double squaredNorm = 0;
-        foreach (float component in vector) squaredNorm += (double)component * component;
-        if (squaredNorm <= 1e-24) throw Error("decision_state", "State vectors must be nonzero");
+        if (NormSquared(vector) <= 1e-24) throw Error("decision_state", "State vectors must be nonzero");
         return vector;
+    }
+
+    private static double NormSquared(ReadOnlySpan<float> vector)
+    {
+        double result = 0;
+        foreach (float value in vector) result += (double)value * value;
+        return result;
+    }
+
+    private static void Normalize(Span<float> vector)
+    {
+        double norm = Math.Sqrt(NormSquared(vector));
+        for (int i = 0; i < vector.Length; i++) vector[i] = (float)(vector[i] / norm);
     }
 
     private static string StateText(JsonNode? state)

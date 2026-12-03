@@ -67,7 +67,7 @@ public class VennDecisionsApiTests
             calls++;
             return Task.FromResult(texts.Select(VectorFor).ToArray());
         });
-        float[] stateVector = VectorFor("already embedded");
+        float[] stateVector = VectorFor("already embedded").Select(value => value * 2).ToArray();
         var request = new JsonObject
         {
             ["model"] = "venn-1",
@@ -86,9 +86,12 @@ public class VennDecisionsApiTests
             },
         };
 
-        JsonObject response = await api.DecideAsync(request);
+        JsonObject response = await api.DecideAsync(request, returnVector: true);
         Assert.Single(response["answers"]!.AsObject());
         Assert.Equal(1, calls);
+        double vectorNorm = Math.Sqrt(response["venn"]!["vector"]!.AsArray()
+            .Sum(value => (double)value!.GetValue<float>() * value.GetValue<float>()));
+        Assert.InRange(vectorNorm, 0.999999, 1.000001);
         var unsupported = new JsonObject
         {
             ["model"] = "venn-1",

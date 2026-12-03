@@ -6,6 +6,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
@@ -14,6 +15,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Venn.Net\Venn.Net.csproj" />
     <ProjectReference Include="..\..\src\Venn.Net.EmbeddingGemma\Venn.Net.EmbeddingGemma.csproj" />
+    <ProjectReference Include="..\..\src\Venn.Net.Server\Venn.Net.Server.csproj" />
     <None Include="oracle.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="linear_oracle.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="outcome_oracle.json" CopyToOutputDirectory="PreserveNewest" />

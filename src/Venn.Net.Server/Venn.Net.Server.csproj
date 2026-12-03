@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>VennNet.Server</RootNamespace>
+    <AssemblyName>Venn.Net.Server</AssemblyName>
+    <Description>Local HTTP host for the Venn .NET Decisions API.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Venn.Net.EmbeddingGemma\Venn.Net.EmbeddingGemma.csproj" />
+  </ItemGroup>
+</Project>

@@ -31,9 +31,10 @@ Currently implemented:
 - An HTTP client for the Decisions and tagged-vector batch endpoints.
 - A Decisions API translator for standard text Choice, Score and Noul questions.
 
-This is not yet a complete port. Upstream index adapters, media, the HTTP server and CLI
-are not implemented. History is in-memory only, and the optional Trasgo-shaped packet
-stores references rather than event payloads.
+This is not yet a complete port. The HTTP host currently exposes health and standard text
+Choice, Score and Noul decisions; index adapters, media, extension/family routes, CLI and
+MCP remain unimplemented. History is in-memory only, and the optional Trasgo-shaped
+packet stores references rather than event payloads.
 The reader uses an ONNX export rather than upstream's PyTorch reader;
 equivalence to the original PyTorch reader has not been established.
 
@@ -58,6 +59,24 @@ dotnet run -c Release --project examples\Venn.Net.Quickstart -- C:\models\venn-1
 
 For the included ticket the example prints `Text decision: account (uncalibrated)`
 and the option/abstention probabilities. The example uses no Python at runtime.
+
+## Run the HTTP server
+
+Set the directories containing the verified Venn head assets and the ONNX reader model,
+then run the separate ASP.NET Core host. It binds to loopback port 8000 by default; pass
+an explicit `--urls` argument to choose another loopback port. Non-loopback binds are
+rejected.
+
+```powershell
+$env:VENN_MODEL_DIR = 'C:\models\venn-1'
+$env:VENN_READER_MODEL_DIR = 'C:\models\embeddinggemma-2-onnx'
+dotnet run -c Release --project src\Venn.Net.Server
+# Or: dotnet run -c Release --project src\Venn.Net.Server -- --urls http://127.0.0.1:8080
+```
+
+The host provides `GET /health` and `POST /api/alpha/decisions`. Requests are limited to
+8 MB, cross-origin requests are rejected, and the host is loopback-only rather than an
+authorization boundary. Raw media and extension/family question types are not served.
 
 ## Call a Venn server
 
