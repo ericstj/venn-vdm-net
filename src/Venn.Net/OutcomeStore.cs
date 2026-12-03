@@ -34,6 +34,8 @@ public sealed class OutcomeStore : IOutcomeAdapter
         if (filters is not null) ValidateFilters(filters);
 
         float[][] copiedQueries = queries.Select(query => VectorMath.ValidateAndCopy(query, Tag.Dimensions, nameof(queries))).ToArray();
+        if (exactMatch)
+            foreach (float[] query in copiedQueries) QuantizeExactQuery(query, nameof(queries));
         var result = new Dictionary<string, IReadOnlyList<IReadOnlyList<OutcomeEvidence>>>(options.Count, StringComparer.Ordinal);
         lock (_gate)
         {
@@ -102,16 +104,16 @@ public sealed class OutcomeStore : IOutcomeAdapter
         if (!double.IsFinite(epsilon) || epsilon < 0 || epsilon > 1) throw new ArgumentOutOfRangeException(nameof(epsilon));
         if (unsupportedValue is not null && !double.IsFinite(unsupportedValue.Value)) throw new ArgumentOutOfRangeException(nameof(unsupportedValue));
         if (filters is not null) ValidateFilters(filters);
-        if (exactMatch)
-            for (int i = 0; i < query.Length; i++)
-            {
-                query[i] = (float)(Half)query[i];
-                if (!float.IsFinite(query[i]))
-                    throw new ArgumentException("Exact-match queries must be representable as float16.", nameof(state));
-            }
+        if (exactMatch) QuantizeExactQuery(query, nameof(state));
 
         Dictionary<string, OutcomeStatistics> statistics;
         lock (_gate) statistics = Statistics(query, options, k, minSupport, filters, exactMatch, parallel: true);
+        return MakeDecision(statistics, options, minimize, unsupportedValue, epsilon, random);
+    }
+
+    internal static OutcomeResult MakeDecision(Dictionary<string, OutcomeStatistics> statistics, IReadOnlyList<string> options,
+        bool minimize, double? unsupportedValue, double epsilon, Random? random)
+    {
         string? answer = BestAnswer(statistics, options, minimize);
         double sign = minimize ? -1 : 1;
         double[] utilities = options.Select(o => statistics[o].Supported ? statistics[o].Mean!.Value * sign :
@@ -444,7 +446,17 @@ public sealed class OutcomeStore : IOutcomeAdapter
         return true;
     }
 
-    private static void ValidateFilters(IReadOnlyDictionary<string, object?> values)
+    private static void QuantizeExactQuery(Span<float> query, string parameterName)
+    {
+        for (int i = 0; i < query.Length; i++)
+        {
+            query[i] = (float)(Half)query[i];
+            if (!float.IsFinite(query[i]))
+                throw new ArgumentException("Exact-match queries must be representable as float16.", parameterName);
+        }
+    }
+
+    internal static void ValidateFilters(IReadOnlyDictionary<string, object?> values)
     {
         if (values.Count > 32 || values.Any(pair => string.IsNullOrEmpty(pair.Key) || !IsScalar(pair.Value)))
             throw new ArgumentException("Metadata and filters must contain at most 32 finite scalar values.");

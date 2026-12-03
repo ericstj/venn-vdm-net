@@ -52,6 +52,25 @@ public class OutcomeTests
                 AssertNullableClose(stats.GetProperty("mean_distance"), actualStats.MeanDistance);
                 Assert.Equal(stats.GetProperty("evidence_ids").EnumerateArray().Select(value => value.GetString()), actualStats.EvidenceIds);
             }
+            OutcomeResult adapted = new OutcomeAdapterService(store).Decide(Floats(input.GetProperty("state")), tag, options,
+                k: input.GetProperty("k").GetInt32(),
+                minSupport: input.TryGetProperty("min_support", out min) ? min.GetInt32() : 1,
+                minimize: input.TryGetProperty("goal", out goal) && goal.GetString() == "minimize",
+                filters: filters, exactMatch: input.TryGetProperty("exact_match", out exact) && exact.GetBoolean(),
+                unsupportedValue: input.TryGetProperty("unsupported_value", out prior) ? prior.GetDouble() : null,
+                random: new Random(0));
+            Assert.Equal(actual.Answer, adapted.Answer);
+            Assert.Equal(actual.Action, adapted.Action);
+            Assert.Equal(actual.ActionProbability, adapted.ActionProbability);
+            Assert.Equal(actual.Exploratory, adapted.Exploratory);
+            foreach (string option in options)
+            {
+                Assert.Equal(actual.Options[option].Mean, adapted.Options[option].Mean);
+                Assert.Equal(actual.Options[option].Spread, adapted.Options[option].Spread);
+                Assert.Equal(actual.Options[option].MeanDistance, adapted.Options[option].MeanDistance);
+                Assert.Equal(actual.Options[option].EvidenceIds, adapted.Options[option].EvidenceIds);
+                Assert.Equal(actual.Options[option].Supported, adapted.Options[option].Supported);
+            }
         }
     }
 
@@ -95,6 +114,42 @@ public class OutcomeTests
         Assert.Equal(new[] { "nearest", "next" }, result["account"][0].Select(caseValue => caseValue.Id));
         Assert.Equal(0.01, result["account"][0][0].Distance, 6);
         Assert.Empty(result["billing"][0]);
+    }
+
+    [Fact]
+    public void AdapterServiceAnswersBatchAndRejectsMalformedEvidence()
+    {
+        var store = new OutcomeStore(Tag);
+        store.Add("a", "a0", [1, 0], 3);
+        store.Add("b", "b1", [0, 1], 5);
+        var service = new OutcomeAdapterService(store);
+        OutcomeResult[] results = service.DecideBatch([new float[] { 1, 0 }, new float[] { 0, 1 }], Tag, ["a", "b"],
+            k: 1, epsilon: [0, 1], random: new Random(2));
+        Assert.All(results, result => Assert.Equal("b", result.Answer));
+        Assert.Equal(0.5, results[1].ActionProbability);
+        Assert.True(results[1].Exploratory);
+        Assert.Equal("a0", results[0].Options["a"].EvidenceIds[0]);
+        Assert.Throws<ArgumentException>(() => service.Decide([1, 0], new VectorTag("experimental:test", new string('b', 40), "test", 2), ["a"]));
+        Assert.Throws<ArgumentException>(() => service.DecideBatch([new float[] { 1, 0 }], Tag, ["a"], epsilon: [0, 1]));
+
+        var malformed = new StubOutcomeAdapter(new Dictionary<string, IReadOnlyList<IReadOnlyList<OutcomeEvidence>>>
+        {
+            ["a"] = new IReadOnlyList<OutcomeEvidence>[] { new[] { new OutcomeEvidence("a", double.NaN, 0) } },
+        });
+        Assert.Throws<InvalidDataException>(() => new OutcomeAdapterService(malformed).Decide([1, 0], Tag, ["a"]));
+        Assert.Throws<InvalidDataException>(() => new OutcomeAdapterService(malformed).Decide([1, 0], Tag, ["a", "b"]));
+    }
+
+    [Fact]
+    public void AdapterExactSearchUsesFloat16QueryEvenWithoutExactMatch()
+    {
+        var store = new OutcomeStore(Tag);
+        store.Add("a", "nearest", [1, 0.1f], 1);
+        var query = new float[] { 1, 0.10008f };
+        OutcomeResult direct = store.Decide(query, Tag, ["a"], k: 1, exactMatch: true, random: new Random(1));
+        OutcomeResult adapted = new OutcomeAdapterService(store).Decide(query, Tag, ["a"], k: 1, exactMatch: true, random: new Random(1));
+        Assert.Equal(direct.Options["a"].MeanDistance, adapted.Options["a"].MeanDistance);
+        Assert.Throws<ArgumentException>(() => store.Search([new float[] { 100000, 1 }], ["a"], 1, exactMatch: true));
     }
 
     [Fact]
@@ -175,5 +230,15 @@ public class OutcomeTests
         public override void Open() => throw new NotSupportedException();
         protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel) => throw new NotSupportedException();
         protected override DbCommand CreateDbCommand() => throw new NotSupportedException();
+    }
+
+    private sealed class StubOutcomeAdapter(IReadOnlyDictionary<string, IReadOnlyList<IReadOnlyList<OutcomeEvidence>>> result) : IOutcomeAdapter
+    {
+        public VectorTag Tag => OutcomeTests.Tag;
+        public string ReadAfterWrite => "immediate";
+        public string Distance => "squared_l2";
+        public IReadOnlyDictionary<string, IReadOnlyList<IReadOnlyList<OutcomeEvidence>>> Search(
+            IReadOnlyList<float[]> queries, IReadOnlyList<string> options, int k,
+            IReadOnlyDictionary<string, object?>? filters = null, bool exactMatch = false) => result;
     }
 }

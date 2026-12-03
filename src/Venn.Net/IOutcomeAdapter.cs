@@ -13,6 +13,8 @@ public interface IOutcomeAdapter
     string Distance { get; }
 
     /// <summary>Return up to <paramref name="k"/> nearest eligible cases per option and query.</summary>
+    /// <remarks>Apply option and equality filters before nearest-neighbor selection. Return one row per query
+    /// for every requested option, including empty rows. Reject exact matching if it is unsupported.</remarks>
     IReadOnlyDictionary<string, IReadOnlyList<IReadOnlyList<OutcomeEvidence>>> Search(
         IReadOnlyList<float[]> queries, IReadOnlyList<string> options, int k,
         IReadOnlyDictionary<string, object?>? filters = null, bool exactMatch = false);
