@@ -13,6 +13,124 @@ namespace VennNetTests;
 
 public class VennServerTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RegistersResidualChoiceFamilies(bool fields)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "venn-family-" + Guid.NewGuid().ToString("N"));
+        VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));
+        string[] labels = ["a", "b", "c"];
+        string[] texts = Enumerable.Range(0, 18).Select(i => "sample " + i).ToArray();
+        var api = new VennDecisionsApi(model, (values, _) => Task.FromResult(values.Select(VectorFor).ToArray()));
+        try
+        {
+            await using WebApplication app = VennServer.CreateApp(api, "http://127.0.0.1:0", null, null, null, directory);
+            await app.StartAsync();
+            try
+            {
+                string address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+                using var http = new HttpClient { BaseAddress = new Uri(address) };
+                var options = labels.Select(label => new { label, vector = "option " + label }).ToArray();
+                var examples = texts.Select((text, i) => new
+                {
+                    state = fields ? i % 2 == 0 ? (object)new { texts = new[] { text, text + " second" } } :
+                        new { vectors = new[] { VectorFor(text), VectorFor(text + " second") } } : text,
+                    label = labels[i % labels.Length],
+                }).ToArray();
+                if (fields)
+                {
+                    var invalid = examples.Select((row, i) => new
+                    {
+                        state = i == 0 ? (object)new { texts = new[] { "text" }, vectors = new[] { VectorFor("text") } } : row.state,
+                        row.label,
+                    });
+                    using HttpResponseMessage mixed = await http.PutAsJsonAsync("/families/routing", new
+                    {
+                        examples = invalid,
+                        options,
+                        instructions_vec = "question",
+                    });
+                    Assert.Equal(HttpStatusCode.UnprocessableEntity, mixed.StatusCode);
+                    Assert.Contains("state_shape", await mixed.Content.ReadAsStringAsync());
+                    using HttpResponseMessage revision = await http.PutAsJsonAsync("/families/routing", new
+                    {
+                        examples,
+                        options,
+                        instructions_vec = new { text = "question", revision = "other" },
+                    });
+                    Assert.Equal(HttpStatusCode.UnprocessableEntity, revision.StatusCode);
+                    Assert.Contains("embedder_revision", await revision.Content.ReadAsStringAsync());
+                }
+                using HttpResponseMessage prewarm = await http.PostAsJsonAsync("/questions/routing", new
+                {
+                    type = "index_apply",
+                    family = "routing",
+                    instructions = "question",
+                    options = labels.Select(label => new { label, vector = VectorFor("option " + label) }),
+                });
+                Assert.Equal(HttpStatusCode.OK, prewarm.StatusCode);
+                string reference = (await prewarm.Content.ReadFromJsonAsync<JsonObject>())!["question_ref"]!.GetValue<string>();
+                using HttpResponseMessage registration = await http.PutAsJsonAsync("/families/routing", new
+                {
+                    examples,
+                    options,
+                    instructions_vec = "question",
+                    cv = new { folds = 2, max_epochs = 1 },
+                    class_weight = "balanced",
+                });
+                Assert.Equal(HttpStatusCode.OK, registration.StatusCode);
+                JsonObject report = (await registration.Content.ReadFromJsonAsync<JsonObject>())!;
+                Assert.Equal(18, report["examples"]!.GetValue<int>());
+                Assert.Equal("balanced", report["class_weight"]!.GetValue<string>());
+                ResidualChoiceFamily family = ResidualChoiceFamily.Load(Directory.GetFiles(directory, "*.json").Single(), model);
+                Assert.Equal(fields, family.Fields);
+                string[] desired = labels.Reverse().ToArray();
+                var criteria = new JsonObject();
+                foreach (string label in desired) criteria[label] = "option " + label;
+                JsonObject questions = new()
+                {
+                    ["choice"] = new JsonObject { ["type"] = "choice", ["family"] = "routing", ["instructions"] = "question", ["criteria"] = criteria },
+                };
+                var client = new VennClient(http, address);
+                JsonNode state = fields ? new JsonObject { ["texts"] = new JsonArray(texts[0], texts[0] + " second") } : JsonValue.Create(texts[0])!;
+                JsonObject result = await client.DecideAsync(state, questions);
+                DecisionResult expected = fields ? family.DecideFields([VectorFor(texts[0]), VectorFor(texts[0] + " second")], desired) :
+                    family.Decide(VectorFor(texts[0]), desired);
+                Assert.Equal(expected.Probabilities[desired[0]] / (1 - expected.Probabilities["none"]),
+                    result["answers"]!["choice"]!["probabilities"]![desired[0]]!.GetValue<double>(), 8);
+                if (!fields)
+                {
+                    using HttpResponseMessage index = await http.PostAsJsonAsync("/indexes", new
+                    {
+                        vectors = new[] { VectorFor(texts[0]) },
+                        ids = new[] { "id" },
+                    });
+                    string handle = (await index.Content.ReadFromJsonAsync<JsonObject>())!["index_ref"]!.GetValue<string>();
+                    using HttpResponseMessage stream = await http.PostAsJsonAsync($"/index-apply/{handle}", new { question_ref = reference });
+                    JsonNode streamed = JsonNode.Parse((await stream.Content.ReadAsStringAsync()).Trim())!;
+                    Assert.Equal(family.Decide(VectorFor(texts[0])).Probabilities["a"],
+                        streamed["rows"]![0]!["probabilities"]!["a"]!.GetValue<double>(), 8);
+                    var changed = options.Select((option, i) => new { option.label, vector = i == 0 ? "changed" : option.vector }).ToArray();
+                    using HttpResponseMessage rejected = await http.PutAsJsonAsync("/families/routing", new
+                    {
+                        examples,
+                        options = changed,
+                        instructions_vec = "question",
+                        cv = new { folds = 2, max_epochs = 1 },
+                    });
+                    Assert.Equal(HttpStatusCode.UnprocessableEntity, rejected.StatusCode);
+                    Assert.Contains("family_options", await rejected.Content.ReadAsStringAsync());
+                    JsonObject unchanged = await client.DecideAsync(state, questions);
+                    Assert.Equal(result["answers"]!["choice"]!["probabilities"]![desired[0]]!.GetValue<double>(),
+                        unchanged["answers"]!["choice"]!["probabilities"]![desired[0]]!.GetValue<double>());
+                }
+            }
+            finally { await app.StopAsync(); }
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+    }
+
     [Fact]
     public async Task AnswersScoreAndNoulWithChoiceFamilies()
     {

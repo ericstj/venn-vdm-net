@@ -47,7 +47,7 @@ Currently implemented:
   generic-head IndexApply questions over HTTP, including reusable prewarmed questions.
 - Tagged nearest-outcome Decisions backed by registered application-owned stores.
 - Score and IndexApply Decisions using persisted regression families, including text-derived inputs and reader prompts.
-- HTTP registration and deletion of regression families from examples or registered indexes.
+- HTTP registration and deletion of regression families from examples or registered indexes, and residual Choice families from examples.
 - Choice, Score, Noul and inline, streamed or prewarmed IndexApply inference with persisted linear and residual Choice families,
   including multi-field residual states for standard Decisions.
 

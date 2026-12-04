@@ -13,9 +13,9 @@ internal static class VennFamilyRegistration
             throw Error("family_name", "Family name must contain 1..128 characters");
         string? objective = Text(request["objective"]);
         if (request["objective"] is not null && objective is null) throw Error("family_objective", "Use objective choice or regress");
-        if (objective != "regress")
-            throw Error(objective is null or "choice" ? "family_unsupported" : "family_objective",
-                objective is null or "choice" ? "Choice family registration is not yet available" : "Use objective choice or regress");
+        if (objective is null or "choice")
+            return await VennChoiceRegistration.RegisterAsync(name, request, api, indexes, cancellationToken).ConfigureAwait(false);
+        if (objective != "regress") throw Error("family_objective", "Use objective choice or regress");
         string form = Text(request["form"]) ?? "ridge";
         if (request["form"] is not null && Text(request["form"]) is null) throw Error("family_form", "Use ridge or kernel_ridge");
         if (form is not ("ridge" or "kernel_ridge")) throw Error("family_form", "Use ridge or kernel_ridge");

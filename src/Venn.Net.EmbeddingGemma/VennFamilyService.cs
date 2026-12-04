@@ -17,6 +17,7 @@ internal sealed class VennFamilyService(string directory)
         lock (_gate)
         {
             if (_regression.TryGetValue(name, out RegressionFamily? found)) return found;
+            if (_choice.ContainsKey(name)) return null;
             string path = Path.Combine(directory, Key(name) + ".json");
             if (!File.Exists(path)) return null;
             JsonObject metadata = JsonNode.Parse(File.ReadAllBytes(path))?.AsObject()
@@ -35,6 +36,7 @@ internal sealed class VennFamilyService(string directory)
         lock (_gate)
         {
             if (_choice.TryGetValue(name, out ChoiceFamily? family)) return family;
+            if (_regression.ContainsKey(name)) return null;
             string path = Path.Combine(directory, Key(name) + ".json");
             if (!File.Exists(path)) return null;
             JsonObject metadata = JsonNode.Parse(File.ReadAllBytes(path))?.AsObject()
@@ -59,6 +61,16 @@ internal sealed class VennFamilyService(string directory)
             family.Save(directory);
             _choice.Remove(family.Name);
             _regression[family.Name] = family;
+        }
+    }
+
+    internal void Save(ResidualChoiceFamily family)
+    {
+        lock (_gate)
+        {
+            family.Save(directory);
+            _regression.TryRemove(family.Name, out _);
+            _choice[family.Name] = new ChoiceFamily(family);
         }
     }
 
