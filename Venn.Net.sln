@@ -25,6 +25,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Venn.Net.Server", "src\Venn
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Venn.Net.Faiss", "src\Venn.Net.Faiss\Venn.Net.Faiss.csproj", "{9A648918-E2D2-42CB-9031-577C6106CC65}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Venn.Net.LanceDB", "src\Venn.Net.LanceDB\Venn.Net.LanceDB.csproj", "{B41530AA-F299-4639-8440-422B66F40287}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -119,6 +121,18 @@ Global
 		{9A648918-E2D2-42CB-9031-577C6106CC65}.Release|x64.Build.0 = Release|Any CPU
 		{9A648918-E2D2-42CB-9031-577C6106CC65}.Release|x86.ActiveCfg = Release|Any CPU
 		{9A648918-E2D2-42CB-9031-577C6106CC65}.Release|x86.Build.0 = Release|Any CPU
+		{B41530AA-F299-4639-8440-422B66F40287}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B41530AA-F299-4639-8440-422B66F40287}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B41530AA-F299-4639-8440-422B66F40287}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{B41530AA-F299-4639-8440-422B66F40287}.Debug|x64.Build.0 = Debug|Any CPU
+		{B41530AA-F299-4639-8440-422B66F40287}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{B41530AA-F299-4639-8440-422B66F40287}.Debug|x86.Build.0 = Debug|Any CPU
+		{B41530AA-F299-4639-8440-422B66F40287}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B41530AA-F299-4639-8440-422B66F40287}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B41530AA-F299-4639-8440-422B66F40287}.Release|x64.ActiveCfg = Release|Any CPU
+		{B41530AA-F299-4639-8440-422B66F40287}.Release|x64.Build.0 = Release|Any CPU
+		{B41530AA-F299-4639-8440-422B66F40287}.Release|x86.ActiveCfg = Release|Any CPU
+		{B41530AA-F299-4639-8440-422B66F40287}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

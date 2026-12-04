@@ -21,3 +21,4 @@ jobs:
       - run: dotnet pack src/Venn.Net/Venn.Net.csproj -c Release --no-build -o artifacts
       - run: dotnet pack src/Venn.Net.EmbeddingGemma/Venn.Net.EmbeddingGemma.csproj -c Release --no-build -o artifacts
       - run: dotnet pack src/Venn.Net.Faiss/Venn.Net.Faiss.csproj -c Release --no-build -o artifacts
+      - run: dotnet pack src/Venn.Net.LanceDB/Venn.Net.LanceDB.csproj -c Release --no-build -o artifacts

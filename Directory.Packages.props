@@ -5,6 +5,7 @@
   <ItemGroup>
     <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
     <PackageVersion Include="Faiss.NET.Native" Version="1.0.0-preview.12" />
+    <PackageVersion Include="LanceDB" Version="2.5.0" />
     <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="10.8.0" />
     <PackageVersion Include="Microsoft.ML.OnnxRuntime" Version="1.27.1" />
     <PackageVersion Include="Microsoft.ML.Tokenizers" Version="2.0.0" />

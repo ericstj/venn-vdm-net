@@ -16,6 +16,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Venn.Net\Venn.Net.csproj" />
     <ProjectReference Include="..\..\src\Venn.Net.Faiss\Venn.Net.Faiss.csproj" />
+    <ProjectReference Include="..\..\src\Venn.Net.LanceDB\Venn.Net.LanceDB.csproj" />
     <ProjectReference Include="..\..\src\Venn.Net.EmbeddingGemma\Venn.Net.EmbeddingGemma.csproj" />
     <ProjectReference Include="..\..\src\Venn.Net.Server\Venn.Net.Server.csproj" />
     <None Include="oracle.json" CopyToOutputDirectory="PreserveNewest" />
