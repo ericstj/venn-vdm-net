@@ -206,7 +206,8 @@ public static class VennServer
                 }
                 else
                 {
-                    DecisionResult[] decisions = await Task.Run(() => stream.Question!.Choice(vectors, stream.Threshold, stream.Temperature), context.RequestAborted);
+                    DecisionResult[] decisions = await Task.Run(() => stream.Choice is { } choice ? choice(vectors, stream.Threshold) :
+                        stream.Question!.Choice(vectors, stream.Threshold, stream.Temperature), context.RequestAborted);
                     for (int i = 0; i < count; i++) rows.Add(VennIndexService.Row(decisions[i], stream.Ids[offset + i]));
                 }
                 string line = new JsonObject { ["offset"] = offset, ["rows"] = rows }.ToJsonString() + "\n";

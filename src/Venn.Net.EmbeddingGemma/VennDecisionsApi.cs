@@ -134,6 +134,8 @@ public sealed class VennDecisionsApi
                     regressions.Add(name, family);
                     continue;
                 }
+                if (type != "index_apply" && families?.GetChoice(ReadString(question["family"]), _model) is not null)
+                    throw Error("family_unsupported", "Choice family Decisions inference is not yet available", 422);
             }
             if (type is "set_membership" or "population_shift" or "nearest_reference" or "index_apply")
             {
@@ -295,7 +297,8 @@ public sealed class VennDecisionsApi
             int count = Math.Min(stream.BatchSize, stream.Count - offset);
             var batch = new float[count][];
             Array.Copy(stream.Vectors, offset, batch, 0, count);
-            DecisionResult[] decisions = stream.Question!.Choice(batch, stream.Threshold, stream.Temperature);
+            DecisionResult[] decisions = stream.Choice is { } choice ? choice(batch, stream.Threshold) :
+                stream.Question!.Choice(batch, stream.Threshold, stream.Temperature);
             for (int i = 0; i < count; i++) rows.Add(VennIndexService.Row(decisions[i], stream.Ids[offset + i]));
             offset += count;
             batches++;

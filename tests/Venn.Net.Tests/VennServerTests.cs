@@ -13,6 +13,134 @@ namespace VennNetTests;
 
 public class VennServerTests
 {
+    [Theory]
+    [InlineData("linear")]
+    [InlineData("lowrank")]
+    [InlineData("mlp")]
+    [InlineData("fields")]
+    public async Task AppliesPersistedChoiceFamiliesToIndexes(string form)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "venn-family-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));
+            LinearChoiceFamily? linear = null;
+            ResidualChoiceFamily? residual = null;
+            IReadOnlyList<VennOption> options;
+            string name;
+            if (form == "linear")
+            {
+                linear = LinearChoiceFamily.Load(Path.Combine(AppContext.BaseDirectory, "linear_family_upstream.json"));
+                linear.Save(directory);
+                name = linear.Name;
+                options = linear.Head.Options;
+            }
+            else
+            {
+                string fixture = Path.Combine(directory, "fixture");
+                Directory.CreateDirectory(fixture);
+                string stem = "residual_family_" + form;
+                File.Copy(Path.Combine(AppContext.BaseDirectory, stem + ".json"), Path.Combine(fixture, "family.json"));
+                File.Copy(Path.Combine(AppContext.BaseDirectory, stem + ".pt"), Path.Combine(fixture, stem + ".pt"));
+                using (var stream = File.Create(Path.Combine(fixture, stem + ".universal.pt")))
+                    TorchArchive.Save(stream, model.Universal.StateDictionary());
+                residual = ResidualChoiceFamily.Load(Path.Combine(fixture, "family.json"), model);
+                residual.Save(directory);
+                name = residual.Name;
+                options = residual.Options;
+            }
+            var api = new VennDecisionsApi(model, (texts, _) => Task.FromResult(texts.Select(VectorFor).ToArray()));
+            await using WebApplication app = VennServer.CreateApp(api, "http://127.0.0.1:0", null, null, null, directory);
+            await app.StartAsync();
+            try
+            {
+                string address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+                using var http = new HttpClient { BaseAddress = new Uri(address) };
+                float[][] states = [VectorFor("first"), VectorFor("second")];
+                using HttpResponseMessage registration = await http.PostAsJsonAsync("/indexes", new { vectors = states, ids = new[] { "a", "b" } });
+                string index = (await registration.Content.ReadFromJsonAsync<JsonObject>())!["index_ref"]!.GetValue<string>();
+                float[] instructions = VectorFor("new instructions");
+                string[] labels = options.Select(option => option.Label).Reverse().ToArray();
+                var selected = options.Reverse().Select(option => new { label = option.Label, vector = option.Vector }).ToArray();
+                using HttpResponseMessage prewarm = await http.PostAsJsonAsync("/questions/family", new
+                {
+                    type = "index_apply",
+                    family = name,
+                    instructions_vec = instructions,
+                    options = selected,
+                });
+                Assert.Equal(HttpStatusCode.OK, prewarm.StatusCode);
+                string reference = (await prewarm.Content.ReadFromJsonAsync<JsonObject>())!["question_ref"]!.GetValue<string>();
+                using HttpResponseMessage streamed = await http.PostAsJsonAsync($"/index-apply/{index}", new { question_ref = reference, batch_size = 1 });
+                if (form == "fields")
+                {
+                    Assert.Equal(HttpStatusCode.UnprocessableEntity, streamed.StatusCode);
+                    Assert.Contains("family_state", await streamed.Content.ReadAsStringAsync());
+                    using HttpResponseMessage fieldsFallback = await http.PostAsJsonAsync($"/index-apply/{index}", new
+                    {
+                        type = "index_apply",
+                        family = name,
+                        instructions_vec = instructions,
+                        options = selected[..2],
+                    });
+                    Assert.Equal(HttpStatusCode.OK, fieldsFallback.StatusCode);
+                    JsonNode fallbackRow = JsonNode.Parse((await fieldsFallback.Content.ReadAsStringAsync()).Trim())!["rows"]![0]!;
+                    DecisionResult fallbackExpected = model.Prepare(instructions, options.Reverse().Take(2).ToArray()).Choice(states[0]);
+                    Assert.Equal(fallbackExpected.Probabilities[labels[0]], fallbackRow["probabilities"]![labels[0]]!.GetValue<double>(), 8);
+                    return;
+                }
+                Assert.Equal(HttpStatusCode.OK, streamed.StatusCode);
+                JsonNode first = JsonNode.Parse((await streamed.Content.ReadAsStringAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries)[0])!;
+                DecisionResult expected = linear is not null ? linear.Decide(states[0], labels) : residual!.WithInstructions(instructions).Decide(states[0], labels);
+                Assert.Equal(expected.Answer, first["rows"]![0]!["answer"]!.GetValue<string>());
+                foreach ((string label, double probability) in expected.Probabilities)
+                    Assert.Equal(probability, first["rows"]![0]!["probabilities"]![label]!.GetValue<double>(), 8);
+                using HttpResponseMessage inline = await http.PostAsJsonAsync("/api/alpha/decisions", new
+                {
+                    model = "venn-1",
+                    state = new { index_ref = index },
+                    questions = new { apply = new { type = "index_apply", question_ref = reference } },
+                });
+                Assert.Equal(HttpStatusCode.OK, inline.StatusCode);
+                JsonNode row = (await inline.Content.ReadFromJsonAsync<JsonObject>())!["answers"]!["apply"]!["rows"]![0]!;
+                Assert.Equal(expected.Answer, row["answer"]!.GetValue<string>());
+                if (residual?.K2Fallback == true)
+                {
+                    using HttpResponseMessage fallback = await http.PostAsJsonAsync($"/index-apply/{index}", new
+                    {
+                        type = "index_apply",
+                        family = name,
+                        instructions_vec = instructions,
+                        options = selected[..2],
+                    });
+                    Assert.Equal(HttpStatusCode.OK, fallback.StatusCode);
+                    JsonNode fallbackRow = JsonNode.Parse((await fallback.Content.ReadAsStringAsync()).Trim())!["rows"]![0]!;
+                    DecisionResult fallbackExpected = model.Prepare(instructions, options.Reverse().Take(2).ToArray()).Choice(states[0]);
+                    Assert.Equal(fallbackExpected.Probabilities[labels[0]], fallbackRow["probabilities"]![labels[0]]!.GetValue<double>(), 8);
+                }
+                using HttpResponseMessage mismatch = await http.PostAsJsonAsync("/questions/invalid", new
+                {
+                    type = "index_apply",
+                    family = name,
+                    instructions_vec = instructions,
+                    options = new[] { new { label = labels[0], vector = VectorFor("wrong") } },
+                });
+                Assert.Equal(HttpStatusCode.UnprocessableEntity, mismatch.StatusCode);
+                Assert.Contains("family_options", await mismatch.Content.ReadAsStringAsync());
+                using HttpResponseMessage deletion = await http.DeleteAsync($"/families/{name}");
+                Assert.Equal(HttpStatusCode.OK, deletion.StatusCode);
+                using HttpResponseMessage afterDelete = await http.PostAsJsonAsync($"/index-apply/{index}", new { question_ref = reference });
+                Assert.Equal(HttpStatusCode.OK, afterDelete.StatusCode);
+                JsonNode genericRow = JsonNode.Parse((await afterDelete.Content.ReadAsStringAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries)[0])!["rows"]![0]!;
+                DecisionResult generic = model.Prepare(instructions, options.Reverse().ToArray()).Choice(states[0]);
+                Assert.Equal(generic.Probabilities[labels[0]], genericRow["probabilities"]![labels[0]]!.GetValue<double>(), 8);
+            }
+            finally { await app.StopAsync(); }
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Fact]
     public async Task RegistersReplacesAndDeletesRegressionFamilies()
     {

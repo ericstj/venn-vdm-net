@@ -155,21 +155,25 @@ public class ResidualFamilyTests
                     examples, new ResidualFamilyOptions { Folds = 2, MaxEpochs = 2 });
                 string registry = Path.Combine(directory, fields ? "fields" : "single");
                 family.Save(Path.Combine(registry, "families"));
+                float[] asked = (float[])question.Clone();
+                asked[4] = 0;
+                asked[7] = 0.6f;
+                ResidualChoiceFamily bound = family.WithInstructions(asked);
                 string[][] subsets = [Labels, ["support", "account"], ["billing", "support", "account"], ["billing"]];
                 var cases = subsets.SelectMany((subset, index) => new[] { examples[index], examples[index + 20] }.Select(example => new
                 {
                     state = fields ? (object)example.Vectors.Select(vector => vector.Select(value => value * 1.7f).ToArray()).ToArray() : example.Vectors[0],
                     labels = subset,
                     threshold = index == 2 ? 0.9 : (double?)null,
-                    logits = fields ? NoFallback(family, model, registry).FieldLogits(example.Vectors.Select(vector => vector.Select(value => value * 1.7f).ToArray()).ToArray(), subset)
-                        : NoFallback(family, model, registry).Logits(example.Vectors[0], subset),
-                    expected = fields ? family.DecideFields(example.Vectors.Select(vector => vector.Select(value => value * 1.7f).ToArray()).ToArray(), subset, index == 2 ? 0.9 : null)
-                        : family.Decide(example.Vectors[0], subset, index == 2 ? 0.9 : null),
+                    logits = fields ? NoFallback(family, model, registry).WithInstructions(asked).FieldLogits(example.Vectors.Select(vector => vector.Select(value => value * 1.7f).ToArray()).ToArray(), subset)
+                        : NoFallback(family, model, registry).WithInstructions(asked).Logits(example.Vectors[0], subset),
+                    expected = fields ? bound.DecideFields(example.Vectors.Select(vector => vector.Select(value => value * 1.7f).ToArray()).ToArray(), subset, index == 2 ? 0.9 : null)
+                        : bound.Decide(example.Vectors[0], subset, index == 2 ? 0.9 : null),
                 })).ToArray();
                 var payload = new
                 {
                     name = family.Name,
-                    question = family.Instructions,
+                    question = asked,
                     options = options.Select(option => new { label = option.Label, vector = option.Vector }),
                     temperature = family.Temperature,
                     k2_fallback = family.K2Fallback,

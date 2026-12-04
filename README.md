@@ -48,6 +48,7 @@ Currently implemented:
 - Tagged nearest-outcome Decisions backed by registered application-owned stores.
 - Score and IndexApply Decisions using persisted regression families, including text-derived inputs and reader prompts.
 - HTTP registration and deletion of regression families from examples or registered indexes.
+- Inline, streamed and prewarmed IndexApply inference with persisted linear and residual Choice families.
 
 This is not yet a complete port. The HTTP host exposes health, standard text decisions, calibration registration,
 generic-head index streaming and outcome batches; other HTTP media,

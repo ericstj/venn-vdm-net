@@ -80,6 +80,7 @@ internal sealed class VennIndexService(VennDecisionsApi api, VennFamilyService? 
         {
             if (families?.GetRegression(Text(request["family"])) is not null)
                 throw Error("family_unsupported", "Regression questions do not use option prewarming");
+            _ = families?.GetChoice(prepared.Family, api.Model)?.Bind(prepared.Instructions, prepared.Options);
             _questions[handle] = prepared with { Definition = definition };
         }
         return handle;
@@ -118,9 +119,16 @@ internal sealed class VennIndexService(VennDecisionsApi api, VennFamilyService? 
         double? threshold = request["threshold"] is null ? null : Number(request["threshold"], "threshold");
         if (threshold is < 0 or > 1) throw Error("threshold", "Threshold must be in [0,1]");
         string? family = Text(request["family"]) ?? question?.Family;
+        Func<float[][], double?, DecisionResult[]>? choice = null;
+        if (question is not null && families?.GetChoice(family, api.Model) is { } choiceFamily)
+        {
+            choice = choiceFamily.Bind(question.Instructions, question.Options);
+            if (choiceFamily.UsesFallback(question.Options.Length)) choice = null;
+            else if (choiceFamily.Fields) throw Error("family_state", "Multi-vector families cannot consume single-vector index rows");
+        }
         double? temperature = family is not null && api.Calibrations is not null && question is not null
             ? api.Calibrations.GetTemperature(family, "Choice", question.Prepared.CalibrationTemperature) : null;
-        return new StreamRequest(index.Ids, index.Vectors, question?.Prepared, regression,
+        return new StreamRequest(index.Ids, index.Vectors, question?.Prepared, regression, choice,
             Math.Min(cap, index.Vectors.Length), batch, threshold, temperature);
     }
 
@@ -161,7 +169,7 @@ internal sealed class VennIndexService(VennDecisionsApi api, VennFamilyService? 
         VennOption[] preparedOptions = optionLabels.Select((label, i) => new VennOption(label, values[i + 1])).ToArray();
         JsonObject definition = request.DeepClone().AsObject();
         definition.Remove("threshold");
-        return new Question(api.Model.Prepare(values[0], preparedOptions), Text(request["family"]), definition);
+        return new Question(api.Model.Prepare(values[0], preparedOptions), Text(request["family"]), definition, values[0], preparedOptions);
 
         void Resolve(JsonNode? node, int position)
         {
@@ -255,7 +263,8 @@ internal sealed class VennIndexService(VennDecisionsApi api, VennFamilyService? 
     };
 
     internal sealed record Index(JsonNode[] Ids, float[][] Vectors, JsonNode?[]? Outcomes);
-    private sealed record Question(PreparedQuestion Prepared, string? Family, JsonObject Definition);
+    private sealed record Question(PreparedQuestion Prepared, string? Family, JsonObject Definition, float[] Instructions, VennOption[] Options);
     internal sealed record StreamRequest(JsonNode[] Ids, float[][] Vectors, PreparedQuestion? Question, RegressionFamily? Regression,
+        Func<float[][], double?, DecisionResult[]>? Choice,
         int Count, int BatchSize, double? Threshold, double? Temperature);
 }

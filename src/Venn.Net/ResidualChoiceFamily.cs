@@ -103,6 +103,9 @@ public sealed class ResidualChoiceFamily
     public string Name { get; }
     /// <summary>The registered option labels.</summary>
     public IReadOnlyList<string> Labels => _labels;
+    internal IReadOnlyList<VennOption> Options => _labels.Select((label, i) => new VennOption(label, (float[])_options[i].Clone())).ToArray();
+    internal ResidualChoiceFamily WithInstructions(float[] instructions)
+        => new(_model, _metadata, _labels, _options, VectorMath.ValidateAndCopy(instructions, D, nameof(instructions)), _universal, _scorer);
     /// <summary>The family's question vector.</summary>
     public float[] Instructions => (float[])_question.Clone();
     /// <summary>The family's decision temperature.</summary>
