@@ -3,6 +3,7 @@ using System.Data;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using Npgsql;
 using VennNet;
 using Xunit;
 
@@ -11,6 +12,51 @@ namespace VennNetTests;
 public class PgVectorOutcomeAdapterTests
 {
     private static readonly VectorTag Tag = new("experimental:test", new string('a', 40), "test", 2);
+
+    [SkippableFact]
+    public void SearchesLivePgVectorAndAnswersUsingFilteredEvidence()
+    {
+        string? connectionString = Environment.GetEnvironmentVariable("VENN_PGVECTOR_CONNECTION_STRING");
+        Skip.If(string.IsNullOrEmpty(connectionString), "Set VENN_PGVECTOR_CONNECTION_STRING to a PostgreSQL database with pgvector installed.");
+        using var connection = new NpgsqlConnection(connectionString);
+        connection.Open();
+        using (var setup = connection.CreateCommand())
+        {
+            setup.CommandText = """
+                CREATE TEMP TABLE venn_test_cases (
+                    id text, embedding vector(2), option text, outcome double precision,
+                    region text, deleted boolean, count integer
+                );
+                INSERT INTO venn_test_cases VALUES
+                    ('excluded', '[1,0]', 'a', 100, 'west', null, 3),
+                    ('a1', '[1,0.1]', 'a', 2, 'east', null, 3),
+                    ('a2', '[1,0.2]', 'a', 4, 'east', null, 3),
+                    ('b1', '[1,0.05]', 'b', 5, 'east', null, 3),
+                    ('deleted', '[1,0]', 'b', 50, 'east', true, 3);
+                """;
+            setup.ExecuteNonQuery();
+        }
+        var adapter = new PgVectorOutcomeAdapter(connection, "venn_test_cases", Tag);
+        var filters = new Dictionary<string, object?> { ["region"] = "east", ["deleted"] = null, ["count"] = (ushort)3 };
+        var neighbors = adapter.Search([new float[] { 1, 0 }, new float[] { 1, 0.2f }], ["a", "b"], 2, filters);
+        Assert.Equal(new[] { "a1", "a2" }, neighbors["a"][0].Select(item => item.Id));
+        Assert.Equal(new[] { "a2", "a1" }, neighbors["a"][1].Select(item => item.Id));
+        Assert.Equal(0.01, neighbors["a"][0][0].Distance, 6);
+        Assert.Equal(new[] { "b1" }, neighbors["b"][0].Select(item => item.Id));
+
+        var service = new OutcomeAdapterService(adapter);
+        OutcomeResult result = service.Decide([1, 0], Tag, ["a", "b"], k: 2, filters: filters, random: new Random(0));
+        Assert.Equal("b", result.Answer);
+        Assert.Equal("b", result.Action);
+        Assert.Equal(3, result.Options["a"].Mean);
+        Assert.Equal(1, result.Options["a"].Spread);
+        Assert.Equal(1, result.ActionProbability);
+        OutcomeResult minimum = service.Decide([1, 0], Tag, ["a", "b"], k: 2, minSupport: 2,
+            filters: filters, minimize: true, random: new Random(0));
+        Assert.Equal("a", minimum.Answer);
+        Assert.False(minimum.Options["b"].Supported);
+        Assert.Throws<NotSupportedException>(() => service.Decide([1, 0], Tag, ["a"], exactMatch: true));
+    }
 
     [Fact]
     public void SearchesWithParameterizedPrefiltersAndReadsEvidence()

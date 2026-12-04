@@ -416,6 +416,8 @@ results without Python. To additionally test upstream loading .NET-created linea
 set `VENN_UPSTREAM_DIR` to an upstream checkout and `VENN_ORACLE_PYTHON` to a Python
 executable with its dependencies installed. Python is also used to regenerate the
 oracle fixtures; see the generator scripts in `tests\Venn.Net.Tests`.
+To run the pgvector integration test, set `VENN_PGVECTOR_CONNECTION_STRING` to a
+PostgreSQL database with the pgvector extension installed; the test uses a temporary table.
 
 ## Benchmarks
 
