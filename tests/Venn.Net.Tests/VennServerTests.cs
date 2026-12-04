@@ -14,6 +14,54 @@ namespace VennNetTests;
 public class VennServerTests
 {
     [Fact]
+    public async Task AnswersWithPersistedRegressionFamilies()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "venn-family-" + Guid.NewGuid().ToString("N"));
+        RegressionFamily family = RegressionFamily.Load(Path.Combine(AppContext.BaseDirectory, "regression_family_ridge.json"));
+        family.Save(directory);
+        RegressionFamily textOnly = RegressionFamily.Load(Path.Combine(AppContext.BaseDirectory, "regression_family_inputs.json"));
+        textOnly.Save(directory);
+        try
+        {
+            VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));
+            var api = new VennDecisionsApi(model, (texts, _) => Task.FromResult(texts.Select(VectorFor).ToArray()));
+            await using WebApplication app = VennServer.CreateApp(api, "http://127.0.0.1:0", null, null, null, directory);
+            await app.StartAsync();
+            try
+            {
+                string address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+                using var http = new HttpClient();
+                var client = new VennClient(http, address);
+                JsonObject questions = new() { ["score"] = new JsonObject { ["type"] = "score", ["family"] = family.Name } };
+                JsonObject response = await client.DecideAsync("first", questions);
+                RegressionAnswer expected = family.Predict(VectorFor("first"));
+                Assert.Equal(expected.Score, response["answers"]!["score"]!["score"]!.GetValue<double>(), 10);
+                Assert.Equal(expected.Lower, response["answers"]!["score"]!["interval"]![0]!.GetValue<double>(), 10);
+                Assert.Equal("family_head", response["answers"]!["score"]!["source"]!.GetValue<string>());
+                response = await client.DecideAsync(new JsonObject { ["texts"] = new JsonArray("first", "second") }, questions);
+                Assert.Equal(0, response["answers"]!["score"]!["rows"]![0]!["id"]!.GetValue<int>());
+                Assert.Equal(expected.Score, response["answers"]!["score"]!["rows"]![0]!["score"]!.GetValue<double>(), 10);
+                using HttpResponseMessage registration = await http.PostAsJsonAsync(new Uri(new Uri(address), "/indexes"),
+                    new { vectors = new[] { VectorFor("first"), VectorFor("second") }, ids = new[] { "id1", "id2" } });
+                string index = (await registration.Content.ReadFromJsonAsync<JsonObject>())!["index_ref"]!.GetValue<string>();
+                response = await client.DecideAsync(new JsonObject { ["index_ref"] = index }, questions);
+                Assert.Equal("id1", response["answers"]!["score"]!["rows"]![0]!["id"]!.GetValue<string>());
+                Assert.Equal(expected.Score, response["answers"]!["score"]!["rows"]![0]!["score"]!.GetValue<double>(), 10);
+                HttpRequestException wrongKind = await Assert.ThrowsAsync<HttpRequestException>(() => client.DecideAsync("first",
+                    new JsonObject { ["q"] = new JsonObject { ["type"] = "choice", ["family"] = family.Name } }));
+                Assert.Equal(HttpStatusCode.UnprocessableEntity, wrongKind.StatusCode);
+                Assert.Contains("family_kind", wrongKind.Message);
+                HttpRequestException prompt = await Assert.ThrowsAsync<HttpRequestException>(() => client.DecideAsync("first",
+                    new JsonObject { ["q"] = new JsonObject { ["type"] = "score", ["family"] = textOnly.Name } }));
+                Assert.Equal(HttpStatusCode.UnprocessableEntity, prompt.StatusCode);
+                Assert.Contains("family_state", prompt.Message);
+            }
+            finally { await app.StopAsync(); }
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
     public async Task RegistersIndexesAndStreamsPreparedQuestions()
     {
         VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));

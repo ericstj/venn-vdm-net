@@ -25,6 +25,11 @@ public static class VennServer
     /// <summary>Create an HTTP host with outcome stores and an optional RGB batch encoder.</summary>
     public static WebApplication CreateApp(VennDecisionsApi api, string? urls, string[]? args, VennOutcomeApi? outcomeApi,
         Func<ReadOnlyMemory<byte>, int, int, int, ImageRepresentation, float[][]>? encodeImages)
+        => CreateApp(api, urls, args, outcomeApi, encodeImages, null);
+
+    /// <summary>Create an HTTP host with an optional directory of persisted families.</summary>
+    public static WebApplication CreateApp(VennDecisionsApi api, string? urls, string[]? args, VennOutcomeApi? outcomeApi,
+        Func<ReadOnlyMemory<byte>, int, int, int, ImageRepresentation, float[][]>? encodeImages, string? familyDirectory)
     {
         ArgumentNullException.ThrowIfNull(api);
         WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = args ?? [] });
@@ -33,6 +38,8 @@ public static class VennServer
         builder.WebHost.UseUrls(bindUrls);
         WebApplication app = builder.Build();
         var indexService = new VennIndexService(api);
+        var families = new VennFamilyService(familyDirectory ?? Path.Combine(
+            Environment.GetEnvironmentVariable("VENN_NET_HOME") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Venn.Net"), "families"));
         outcomeApi ??= new VennOutcomeApi();
         app.Use(async (context, next) =>
         {
@@ -97,7 +104,7 @@ public static class VennServer
                 (header.ToString() == "1" || string.Equals(header.ToString(), "true", StringComparison.OrdinalIgnoreCase));
             try
             {
-                JsonObject result = await api.DecideWithIndexesAsync(request, returnVector, indexService, outcomeApi, context.RequestAborted);
+                JsonObject result = await api.DecideWithIndexesAsync(request, returnVector, indexService, outcomeApi, families, context.RequestAborted);
                 context.Response.ContentType = "application/json";
                 await context.Response.WriteAsync(result.ToJsonString(), context.RequestAborted);
             }

@@ -53,10 +53,10 @@ public sealed class VennDecisionsApi
     /// <summary>Translate and answer a standard text Decisions API request.</summary>
     public Task<JsonObject> DecideAsync(JsonObject request, bool returnVector = false,
         CancellationToken cancellationToken = default)
-        => DecideWithIndexesAsync(request, returnVector, null, null, cancellationToken);
+        => DecideWithIndexesAsync(request, returnVector, null, null, null, cancellationToken);
 
     internal async Task<JsonObject> DecideWithIndexesAsync(JsonObject request, bool returnVector,
-        VennIndexService? indexes, VennOutcomeApi? outcomes, CancellationToken cancellationToken)
+        VennIndexService? indexes, VennOutcomeApi? outcomes, VennFamilyService? families, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         string? model = ReadString(request["model"]);
@@ -100,10 +100,24 @@ public sealed class VennDecisionsApi
             stateIndex = AddText(StateText(request["state"]), texts);
         var mapped = new Dictionary<string, MappedQuestion>(StringComparer.Ordinal);
         var extensionTextIndices = new Dictionary<string, int[]>(StringComparer.Ordinal);
+        var regressions = new Dictionary<string, RegressionFamily>(StringComparer.Ordinal);
         foreach ((string name, JsonNode? node) in questionObjects)
         {
             if (node is not JsonObject question) throw Error("question_shape", "Each question must be an object");
             string? type = ReadString(question["type"]);
+            if (type is "choice" or "score" or "noul" or "index_apply")
+            {
+                RegressionFamily? family = families?.GetRegression(ReadString(question["family"]));
+                if (family is not null)
+                {
+                    if (type == "index_apply")
+                        throw Error("family_unsupported", "Regression IndexApply is not yet available", 422);
+                    if (type != "score" || question["criteria"] is not null)
+                        throw Error("family_kind", "A regression family answers Score questions", 422);
+                    regressions.Add(name, family);
+                    continue;
+                }
+            }
             if (type is "set_membership" or "population_shift" or "nearest_reference" or "index_apply")
             {
                 JsonNode? population = type == "population_shift" ? question["batch_b"] :
@@ -130,6 +144,41 @@ public sealed class VennDecisionsApi
         var answers = new JsonObject();
         foreach ((string name, JsonNode? node) in questionObjects)
         {
+            if (regressions.TryGetValue(name, out RegressionFamily? regression))
+            {
+                string[]? sourceTexts = null;
+                if (regression.TextOnly)
+                {
+                    if (regression.Prompt != "Classification")
+                        throw Error("family_state", "This family needs a non-default text embedding prompt", 422);
+                    if (stateTextIndices is not null) sourceTexts = stateTextIndices.Select(i => texts[i]).ToArray();
+                    else if (request["state"] is JsonValue || request["state"] is JsonObject obj && obj.ContainsKey("text"))
+                        sourceTexts = [StateText(request["state"])];
+                    else throw Error("family_state", "This family requires text states", 422);
+                }
+                float[][] rows = stateVectors ?? [stateVector!];
+                if (stateVectors is not null && rows.Length > 512)
+                    throw Error("stream_required", "Use /index-apply for responses above 512 rows", 413);
+                RegressionAnswer[] predictions = regression.Predict(rows, sourceTexts);
+                if (stateVectors is null)
+                {
+                    JsonObject answer = RegressionRow(predictions[0]);
+                    answer["type"] = "score";
+                    answers[name] = answer;
+                }
+                else
+                {
+                    var predictionsJson = new JsonArray();
+                    for (int i = 0; i < predictions.Length; i++)
+                    {
+                        JsonObject row = RegressionRow(predictions[i]);
+                        row["id"] = registeredIndex is null ? JsonValue.Create(i) : registeredIndex.Ids[i].DeepClone();
+                        predictionsJson.Add(row);
+                    }
+                    answers[name] = new JsonObject { ["type"] = "score", ["rows"] = predictionsJson };
+                }
+                continue;
+            }
             if (!mapped.TryGetValue(name, out MappedQuestion? question))
             {
                 JsonObject extension = (JsonObject)node!;
@@ -188,6 +237,15 @@ public sealed class VennDecisionsApi
             ["venn"] = venn,
         };
     }
+
+    private static JsonObject RegressionRow(RegressionAnswer answer) => new()
+    {
+        ["score"] = answer.Score,
+        ["interval"] = new JsonArray(answer.Lower, answer.Upper),
+        ["interval_level"] = answer.Level,
+        ["calibrated"] = answer.Calibrated,
+        ["source"] = "family_head",
+    };
 
     private async Task<JsonObject> ApplyIndexAsync(JsonObject question, float[][]? states, VennIndexService.Index? index,
         VennIndexService? indexes, CancellationToken cancellationToken)
