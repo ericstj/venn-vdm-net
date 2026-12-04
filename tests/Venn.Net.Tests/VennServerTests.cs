@@ -141,6 +141,10 @@ public class VennServerTests
             });
             Assert.False(shift["answers"]!["shift"]!["shifted"]!.GetValue<bool>());
             Assert.False(shift["answers"]!["shift"]!["p_value_is_posterior"]!.GetValue<bool>());
+            JsonObject textGeometric = await client.DecideAsync(
+                new JsonObject { ["texts"] = new JsonArray("cluster", "cluster", "cluster", "cluster", "cluster", "cluster", "cluster", "outlier") },
+                new JsonObject { ["odd"] = new JsonObject { ["type"] = "set_membership", ["method"] = "knn5" } });
+            Assert.Equal(7, textGeometric["answers"]!["odd"]!["answer"]!.GetValue<int>());
         }
         finally
         {

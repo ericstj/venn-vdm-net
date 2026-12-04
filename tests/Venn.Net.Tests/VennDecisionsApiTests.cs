@@ -7,6 +7,60 @@ namespace VennNetTests;
 public class VennDecisionsApiTests
 {
     [Fact]
+    public async Task EmbedsTextPopulationsInOneBatchForGeometricQuestions()
+    {
+        var batches = new List<string[]>();
+        VennDecisionsApi api = CreateApi((texts, _) =>
+        {
+            batches.Add(texts.ToArray());
+            return Task.FromResult(texts.Select(VectorFor).ToArray());
+        });
+        var request = new JsonObject
+        {
+            ["model"] = "venn-1",
+            ["state"] = new JsonObject { ["texts"] = new JsonArray("a", "a", "a", "a", "a", "a", "a", "b") },
+            ["questions"] = new JsonObject
+            {
+                ["odd"] = new JsonObject { ["type"] = "set_membership", ["method"] = "knn5" },
+                ["shift"] = new JsonObject
+                {
+                    ["type"] = "population_shift",
+                    ["batch_b"] = new JsonObject { ["texts"] = new JsonArray("b", "b", "b", "b", "b", "b", "b", "b") },
+                },
+            },
+        };
+        JsonObject result = await api.DecideAsync(request, returnVector: true);
+        Assert.Single(batches);
+        Assert.Equal(16, batches[0].Length);
+        Assert.Equal(7, result["answers"]!["odd"]!["answer"]!.GetValue<int>());
+        Assert.True(result["answers"]!["shift"]!["shifted"]!.GetValue<bool>());
+        Assert.Equal(8, result["venn"]!["vector"]!.AsArray().Count);
+
+        request["state"] = "a";
+        request["questions"] = new JsonObject
+        {
+            ["inside"] = new JsonObject
+            {
+                ["type"] = "set_membership",
+                ["set"] = new JsonObject { ["texts"] = new JsonArray("a", "a", "a") },
+            },
+            ["choice"] = new JsonObject { ["type"] = "choice", ["instructions"] = "Pick", ["criteria"] = new JsonObject { ["a"] = "first", ["b"] = "second" } },
+        };
+        result = await api.DecideAsync(request);
+        Assert.Equal(2, batches.Count);
+        Assert.Equal(7, batches[1].Length);
+        Assert.True(result["answers"]!["inside"]!["answer"]!.GetValue<bool>());
+        Assert.Equal("choice", result["answers"]!["choice"]!["type"]!.GetValue<string>());
+
+        request["state"] = new JsonObject { ["texts"] = new JsonArray("a"), ["text"] = "b" };
+        VennDecisionApiException invalid = await Assert.ThrowsAsync<VennDecisionApiException>(() => api.DecideAsync(request));
+        Assert.Equal("state_shape", invalid.Code);
+        request["state"] = new JsonObject { ["texts"] = new JsonArray("a", "") };
+        invalid = await Assert.ThrowsAsync<VennDecisionApiException>(() => api.DecideAsync(request));
+        Assert.Equal("invalid_text", invalid.Code);
+    }
+
+    [Fact]
     public async Task AnswersVectorSetMembershipAndOddOneOutQuestions()
     {
         int calls = 0;

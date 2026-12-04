@@ -42,7 +42,7 @@ Currently implemented:
   pinned embedding profiles with vector-tag JSON interchange.
 - An HTTP client for the Decisions and tagged-vector batch endpoints.
 - A Decisions API translator for standard text Choice, Score and Noul questions and geometric
-  set-membership and population-shift questions over vectors.
+  set-membership and population-shift questions over vectors or batched text.
 - In-memory index registration and streamed generic-head IndexApply questions over HTTP,
   including reusable prewarmed questions.
 

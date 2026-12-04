@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 namespace VennNet;
 
 /// <summary>Translates text-based Decisions API requests into native Venn questions.</summary>
-/// <remarks>Supports standard questions and vector-based geometric extensions.</remarks>
+/// <remarks>Supports standard questions and geometric extensions over vectors or text.</remarks>
 public sealed class VennDecisionsApi
 {
     private static readonly JsonSerializerOptions TextOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -64,17 +64,27 @@ public sealed class VennDecisionsApi
         if (questionObjects.Any(pair => string.IsNullOrEmpty(pair.Key)))
             throw Error("question_name", "Question names must be nonempty strings");
 
+        var texts = new List<string>();
+        int[]? stateTextIndices = TryTextRows(request["state"], texts);
         float[]? stateVector = TryVectorState(request["state"]);
         float[][]? stateVectors = TryVectorStates(request["state"]);
         int stateIndex = -1;
-        var texts = new List<string>();
-        if (stateVector is null && stateVectors is null) stateIndex = AddText(StateText(request["state"]), texts);
+        if (stateVector is null && stateVectors is null && stateTextIndices is null)
+            stateIndex = AddText(StateText(request["state"]), texts);
         var mapped = new Dictionary<string, MappedQuestion>(StringComparer.Ordinal);
+        var extensionTextIndices = new Dictionary<string, int[]>(StringComparer.Ordinal);
         foreach ((string name, JsonNode? node) in questionObjects)
         {
             if (node is not JsonObject question) throw Error("question_shape", "Each question must be an object");
-            if (ReadString(question["type"]) is "set_membership" or "population_shift") continue;
-            if (stateVectors is not null) throw Error("unsupported_input", "Standard questions answer one state");
+            string? type = ReadString(question["type"]);
+            if (type is "set_membership" or "population_shift")
+            {
+                JsonNode? population = type == "population_shift" ? question["batch_b"] :
+                    question.ContainsKey("set") ? question["set"] : question["members"];
+                if (TryTextRows(population, texts) is { } indices) extensionTextIndices.Add(name, indices);
+                continue;
+            }
+            if (stateVectors is not null || stateTextIndices is not null) throw Error("unsupported_input", "Standard questions answer one state");
             mapped.Add(name, ParseQuestion(name, question, texts, Calibrations is not null));
         }
 
@@ -83,6 +93,7 @@ public sealed class VennDecisionsApi
         if (vectors is null || vectors.Length != texts.Count || vectors.Any(vector => vector is null ||
             vector.Length != VennModel.Dimensions || vector.Any(value => !float.IsFinite(value)) || NormSquared(vector) <= 1e-24))
             throw new InvalidDataException("The embedding generator returned invalid venn-1 vectors.");
+        if (stateTextIndices is not null) stateVectors = EmbeddedRows(stateTextIndices, vectors);
         if (stateVectors is null)
         {
             stateVector ??= vectors[stateIndex];
@@ -95,8 +106,10 @@ public sealed class VennDecisionsApi
             if (!mapped.TryGetValue(name, out MappedQuestion? question))
             {
                 JsonObject extension = (JsonObject)node!;
+                float[][]? population = extensionTextIndices.TryGetValue(name, out int[]? indices)
+                    ? EmbeddedRows(indices, vectors) : null;
                 answers[name] = ReadString(extension["type"]) == "set_membership"
-                    ? Membership(extension, stateVector, stateVectors) : Shift(extension, stateVectors);
+                    ? Membership(extension, stateVector, stateVectors, population) : Shift(extension, stateVectors, population);
                 continue;
             }
             VennOption[] options = question.Criteria.Select((criterion, index) =>
@@ -262,6 +275,36 @@ public sealed class VennDecisionsApi
         return ReadVectors(obj["vectors"], "decision_state");
     }
 
+    private static int[]? TryTextRows(JsonNode? node, List<string> texts)
+    {
+        if (node is not JsonObject obj || !obj.ContainsKey("texts")) return null;
+        if (new[] { "text", "vector", "vectors", "image", "images", "audio", "audios" }.Any(obj.ContainsKey))
+            throw Error("state_shape", "Provide one kind of state");
+        CheckProfile(obj);
+        if (obj["texts"] is not JsonArray rows || rows.Count is < 1 or > 512)
+            throw Error("state_limit", "Provide 1..512 texts");
+        var indices = new int[rows.Count];
+        for (int i = 0; i < rows.Count; i++)
+        {
+            string? value = ReadString(rows[i]);
+            if (string.IsNullOrEmpty(value) || value.Length > 32768)
+                throw Error("invalid_text", "Text must contain 1..32768 characters");
+            indices[i] = AddText(value, texts);
+        }
+        return indices;
+    }
+
+    private static float[][] EmbeddedRows(int[] indices, float[][] vectors)
+    {
+        var rows = new float[indices.Length][];
+        for (int i = 0; i < rows.Length; i++)
+        {
+            rows[i] = (float[])vectors[indices[i]].Clone();
+            Normalize(rows[i]);
+        }
+        return rows;
+    }
+
     private static float[][] ReadVectors(JsonNode? node, string code)
     {
         if (node is JsonObject obj)
@@ -289,14 +332,14 @@ public sealed class VennDecisionsApi
         return vector;
     }
 
-    private static JsonObject Membership(JsonObject question, float[]? state, float[][]? states)
+    private static JsonObject Membership(JsonObject question, float[]? state, float[][]? states, float[][]? textMembers)
     {
         double? threshold = ReadThreshold(question);
         if (question.ContainsKey("set") || question.ContainsKey("members"))
         {
             if (state is null || states is not null) throw Error("set_input", "Provide candidate and members");
             if (threshold is not null) throw Error("threshold", "Geometric membership has no probability threshold");
-            float[][] members = ReadVectors(question.ContainsKey("set") ? question["set"] : question["members"], "set_input");
+            float[][] members = textMembers ?? ReadVectors(question.ContainsKey("set") ? question["set"] : question["members"], "set_input");
             if (members.Length < 2) throw Error("set_input", "Membership needs at least two members");
             SetMembershipResult result = GeometricDecisions.SetMembership(state, members);
             return new JsonObject
@@ -351,12 +394,12 @@ public sealed class VennDecisionsApi
         };
     }
 
-    private static JsonObject Shift(JsonObject question, float[][]? states)
+    private static JsonObject Shift(JsonObject question, float[][]? states, float[][]? textOther)
     {
         ReadThreshold(question);
         if (states is null || states.Length < 2 || !question.ContainsKey("batch_b"))
             throw Error("population_input", "Provide two populations");
-        float[][] other = ReadVectors(question["batch_b"], "population_input");
+        float[][] other = textOther ?? ReadVectors(question["batch_b"], "population_input");
         if (other.Length < 2) throw Error("population_input", "Provide two populations");
         double bandwidth = 1;
         if (question.ContainsKey("bandwidth") && (question["bandwidth"] is not JsonValue json ||
