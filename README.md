@@ -42,9 +42,11 @@ Currently implemented:
   pinned embedding profiles with vector-tag JSON interchange.
 - An HTTP client for the Decisions and tagged-vector batch endpoints.
 - A Decisions API translator for standard text Choice, Score and Noul questions.
+- In-memory index registration and streamed generic-head IndexApply questions over HTTP,
+  including reusable prewarmed questions.
 
-This is not yet a complete port. The HTTP host exposes health, standard text decisions, calibration registration and
-outcome batches; additional provider-specific index adapters, other HTTP media,
+This is not yet a complete port. The HTTP host exposes health, standard text decisions, calibration registration,
+generic-head index streaming and outcome batches; other HTTP media,
 extension/family routes and other CLI commands remain unimplemented. The stdio MCP bridge exposes one `decide` tool. History is
 in-memory only, and the optional Trasgo-shaped packet stores references rather than event
 payloads.
@@ -69,6 +71,10 @@ scores are converted using `(1 - score) / score`; the index configures the metri
 eventually consistent and do not support exact-key overrides. The scan requires a sortable and
 filterable string key and is not snapshot isolated. Azure integration has been tested with HTTP
 fixtures, not a live service.
+
+HTTP index and prewarmed-question handles are process-local. Index streaming supports generic-head
+questions with text or pinned text vectors; trained-family streaming and other index extensions are
+not yet implemented.
 
 The generic head's probabilities are not calibrated for a particular task; see
 [Venn's limitations](https://github.com/markrussinovich/venn-vdm/blob/f10c2c9/docs/limitations.md).

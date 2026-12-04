@@ -119,6 +119,73 @@ public static class VennServer
                 await context.Response.WriteAsJsonAsync(new { deleted = true }, context.RequestAborted);
             });
         }
+        var indexService = new VennIndexService(api);
+        app.MapPost("/indexes", async (HttpContext context) =>
+        {
+            JsonObject? request = await ReadObject(context);
+            if (request is null) return;
+            try { await context.Response.WriteAsJsonAsync(new { index_ref = indexService.RegisterIndex(request) }, context.RequestAborted); }
+            catch (VennDecisionApiException error) { await WriteError(context, error.Code, error.Message, error.Status); }
+        });
+        app.MapDelete("/indexes/{handle}", async (HttpContext context, string handle) =>
+        {
+            try
+            {
+                indexService.DeleteIndex(handle);
+                await context.Response.WriteAsJsonAsync(new { deleted = true }, context.RequestAborted);
+            }
+            catch (VennDecisionApiException error) { await WriteError(context, error.Code, error.Message, error.Status); }
+        });
+        app.MapPost("/questions/{name}", async (HttpContext context, string name) =>
+        {
+            JsonObject? request = await ReadObject(context);
+            if (request is null) return;
+            try
+            {
+                string reference = await indexService.RegisterQuestionAsync(request, context.RequestAborted);
+                await context.Response.WriteAsJsonAsync(new { question_ref = reference }, context.RequestAborted);
+            }
+            catch (VennDecisionApiException error) { await WriteError(context, error.Code, error.Message, error.Status); }
+        });
+        app.MapPost("/index-apply/{handle}", async (HttpContext context, string handle) =>
+        {
+            JsonObject? request = await ReadObject(context);
+            if (request is null) return;
+            VennIndexService.StreamRequest stream;
+            try { stream = await indexService.PrepareStreamAsync(handle, request, context.RequestAborted); }
+            catch (VennDecisionApiException error)
+            {
+                await WriteError(context, error.Code, error.Message, error.Status);
+                return;
+            }
+            context.Response.ContentType = "application/x-ndjson";
+            for (int offset = 0; offset < stream.Count; offset += Math.Min(stream.BatchSize, stream.Count - offset))
+            {
+                context.RequestAborted.ThrowIfCancellationRequested();
+                int count = Math.Min(stream.BatchSize, stream.Count - offset);
+                var vectors = new float[count][];
+                Array.Copy(stream.Vectors, offset, vectors, 0, count);
+                DecisionResult[] decisions = await Task.Run(() => stream.Question.Choice(vectors, stream.Threshold, stream.Temperature), context.RequestAborted);
+                var rows = new JsonArray();
+                for (int i = 0; i < count; i++)
+                {
+                    DecisionResult decision = decisions[i];
+                    var probabilities = new JsonObject();
+                    foreach ((string label, double probability) in decision.Probabilities) probabilities[label] = probability;
+                    rows.Add(new JsonObject
+                    {
+                        ["id"] = stream.Ids[offset + i].DeepClone(),
+                        ["answer"] = decision.Answer,
+                        ["probabilities"] = probabilities,
+                        ["confidence"] = decision.Confidence,
+                        ["calibrated"] = decision.Calibrated,
+                    });
+                }
+                string line = new JsonObject { ["offset"] = offset, ["rows"] = rows }.ToJsonString() + "\n";
+                await context.Response.WriteAsync(line, context.RequestAborted);
+                await context.Response.Body.FlushAsync(context.RequestAborted);
+            }
+        });
         outcomeApi ??= new VennOutcomeApi();
         app.MapPost("/decide-batch", async (HttpContext context) =>
         {
@@ -164,6 +231,20 @@ public static class VennServer
             }
         });
         return app;
+    }
+
+    private static async Task<JsonObject?> ReadObject(HttpContext context)
+    {
+        try
+        {
+            if (await JsonNode.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted) is JsonObject request)
+                return request;
+            await WriteError(context, "request_shape", "Provide a JSON object request", 400);
+        }
+        catch (JsonException) { await WriteError(context, "request_json", "Invalid JSON", 400); }
+        catch (BadHttpRequestException error) when (error.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        { await WriteError(context, "request_size", "Request exceeds 8MB", 413); }
+        return null;
     }
 
     private static async Task Calibrate(HttpContext context, CalibrationRegistry registry, string family)

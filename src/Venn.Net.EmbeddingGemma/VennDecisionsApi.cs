@@ -46,6 +46,10 @@ public sealed class VennDecisionsApi
     /// <summary>The registry used to resolve family-specific temperatures, if configured.</summary>
     public CalibrationRegistry? Calibrations { get; }
 
+    internal VennModel Model => _model;
+    internal Task<float[][]> EmbedAsync(IReadOnlyList<string> texts, CancellationToken cancellationToken)
+        => _embed(texts, cancellationToken);
+
     /// <summary>Translate and answer a standard text Decisions API request.</summary>
     public async Task<JsonObject> DecideAsync(JsonObject request, bool returnVector = false,
         CancellationToken cancellationToken = default)

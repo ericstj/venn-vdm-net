@@ -14,6 +14,88 @@ namespace VennNetTests;
 public class VennServerTests
 {
     [Fact]
+    public async Task RegistersIndexesAndStreamsPreparedQuestions()
+    {
+        VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));
+        int embeds = 0;
+        var api = new VennDecisionsApi(model, (texts, _) =>
+        {
+            embeds++;
+            return Task.FromResult(texts.Select(VectorFor).ToArray());
+        });
+        await using WebApplication app = VennServer.CreateApp(api, "http://127.0.0.1:0");
+        await app.StartAsync();
+        try
+        {
+            string address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+            using var http = new HttpClient { BaseAddress = new Uri(address) };
+            float[][] vectors = [VectorFor("first"), VectorFor("second"), VectorFor("third")];
+            using HttpResponseMessage registration = await http.PostAsJsonAsync("/indexes", new { vectors, ids = new[] { "a", "b", "c" }, outcomes = new[] { 1, 2, 3 } });
+            Assert.Equal(HttpStatusCode.OK, registration.StatusCode);
+            string index = (await registration.Content.ReadFromJsonAsync<JsonObject>())!["index_ref"]!.GetValue<string>();
+            var question = new JsonObject
+            {
+                ["type"] = "index_apply",
+                ["instructions"] = "Select a route",
+                ["options"] = new JsonArray("first", "second"),
+                ["row_cap"] = 2,
+                ["batch_size"] = 1,
+                ["threshold"] = 1,
+            };
+            using HttpResponseMessage prewarm = await http.PostAsJsonAsync("/questions/routing", question);
+            Assert.Equal(HttpStatusCode.OK, prewarm.StatusCode);
+            string reference = (await prewarm.Content.ReadFromJsonAsync<JsonObject>())!["question_ref"]!.GetValue<string>();
+            Assert.Equal(1, embeds);
+            using HttpResponseMessage streamed = await http.PostAsJsonAsync($"/index-apply/{index}", new { question_ref = reference });
+            Assert.Equal(HttpStatusCode.OK, streamed.StatusCode);
+            Assert.Equal("application/x-ndjson", streamed.Content.Headers.ContentType!.MediaType);
+            JsonNode[] chunks = (await streamed.Content.ReadAsStringAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => JsonNode.Parse(line)!).ToArray();
+            Assert.Equal(new[] { 0, 1 }, chunks.Select(chunk => chunk["offset"]!.GetValue<int>()));
+            Assert.Equal(new[] { "a", "b" }, chunks.Select(chunk => chunk["rows"]![0]!["id"]!.GetValue<string>()));
+            PreparedQuestion expected = model.Prepare(VectorFor("Select a route"), [new VennOption("first", VectorFor("first")), new VennOption("second", VectorFor("second"))]);
+            DecisionResult answer = expected.Choice(vectors[0]);
+            Assert.Equal(answer.Answer, chunks[0]["rows"]![0]!["answer"]!.GetValue<string>());
+            Assert.Equal(answer.Probabilities["first"], chunks[0]["rows"]![0]!["probabilities"]!["first"]!.GetValue<double>(), 6);
+            Assert.Equal(0.9999423027038574, chunks[0]["rows"]![0]!["probabilities"]!["first"]!.GetValue<double>(), 5);
+            Assert.Equal(0.9999657869338989, chunks[1]["rows"]![0]!["probabilities"]!["second"]!.GetValue<double>(), 5);
+            Assert.Equal(1, embeds);
+
+            using HttpResponseMessage direct = await http.PostAsJsonAsync($"/index-apply/{index}", new
+            {
+                type = "index_apply",
+                instructions_vec = VectorFor("Select a route"),
+                options = new[] { new { label = "first", vector = VectorFor("first") }, new { label = "second", vector = VectorFor("second") } },
+                row_cap = 1,
+            });
+            Assert.Equal(HttpStatusCode.OK, direct.StatusCode);
+            Assert.Equal(answer.Answer, JsonNode.Parse((await direct.Content.ReadAsStringAsync()).Trim())!["rows"]![0]!["answer"]!.GetValue<string>());
+            Assert.Equal(1, embeds);
+
+            using HttpResponseMessage forced = await http.PostAsJsonAsync($"/index-apply/{index}", new { question_ref = reference, row_cap = 1, threshold = 1 });
+            Assert.Equal("none", JsonNode.Parse((await forced.Content.ReadAsStringAsync()).Trim())!["rows"]![0]!["answer"]!.GetValue<string>());
+            using HttpResponseMessage empty = await http.PostAsJsonAsync($"/index-apply/{index}", new { question_ref = reference, row_cap = 0 });
+            Assert.Equal("", await empty.Content.ReadAsStringAsync());
+            using HttpResponseMessage badLimit = await http.PostAsJsonAsync($"/index-apply/{index}", new { question_ref = reference, batch_size = 0 });
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, badLimit.StatusCode);
+            Assert.Contains("stream_limit", await badLimit.Content.ReadAsStringAsync());
+            using HttpResponseMessage nullLimit = await http.PostAsJsonAsync($"/index-apply/{index}", new { question_ref = reference, row_cap = (int?)null });
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, nullLimit.StatusCode);
+            using HttpResponseMessage badType = await http.PostAsJsonAsync($"/index-apply/{index}", new { question_ref = reference, type = 123 });
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, badType.StatusCode);
+            using HttpResponseMessage duplicate = await http.PostAsJsonAsync("/indexes", new { vectors = vectors[..2], ids = new[] { "a", "a" } });
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, duplicate.StatusCode);
+            using HttpResponseMessage badVector = await http.PostAsJsonAsync("/indexes", new { vectors = new[] { new float[VennModel.Dimensions] }, ids = new[] { "a" } });
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, badVector.StatusCode);
+            using HttpResponseMessage deleted = await http.DeleteAsync($"/indexes/{index}");
+            Assert.Equal(HttpStatusCode.OK, deleted.StatusCode);
+            using HttpResponseMessage missing = await http.PostAsJsonAsync($"/index-apply/{index}", new { question_ref = reference });
+            Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        }
+        finally { await app.StopAsync(); }
+    }
+
+    [Fact]
     public async Task HostsHealthAndDecisionsRoutesOverLoopback()
     {
         VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));
