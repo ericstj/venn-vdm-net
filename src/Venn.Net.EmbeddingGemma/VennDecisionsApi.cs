@@ -53,10 +53,10 @@ public sealed class VennDecisionsApi
     /// <summary>Translate and answer a standard text Decisions API request.</summary>
     public Task<JsonObject> DecideAsync(JsonObject request, bool returnVector = false,
         CancellationToken cancellationToken = default)
-        => DecideWithIndexesAsync(request, returnVector, null, cancellationToken);
+        => DecideWithIndexesAsync(request, returnVector, null, null, cancellationToken);
 
     internal async Task<JsonObject> DecideWithIndexesAsync(JsonObject request, bool returnVector,
-        VennIndexService? indexes, CancellationToken cancellationToken)
+        VennIndexService? indexes, VennOutcomeApi? outcomes, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         string? model = ReadString(request["model"]);
@@ -67,6 +67,26 @@ public sealed class VennDecisionsApi
             throw Error("question_limit", "Provide 1..32 named questions");
         if (questionObjects.Any(pair => string.IsNullOrEmpty(pair.Key)))
             throw Error("question_name", "Question names must be nonempty strings");
+        if (questionObjects.Any(pair => pair.Value is JsonObject question && ReadString(question["type"]) == "nearest_outcome"))
+        {
+            if (request["state"] is JsonObject outcomeState) CheckProfile(outcomeState);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (outcomes is null) throw Error("outcome_request", "Unknown app-owned outcome store", 422);
+            JsonObject result;
+            try
+            {
+                result = outcomes.DecideBatch(new JsonObject
+                {
+                    ["states"] = new JsonArray(request["state"]?.DeepClone()),
+                    ["questions"] = questionObjects.DeepClone(),
+                });
+            }
+            catch (VennOutcomeApiException error) { throw Error(error.Code, error.Message, 422); }
+            JsonObject row = result["results"]![0]!.AsObject();
+            JsonObject outcomeAnswers = row["answers"]!.DeepClone().AsObject();
+            foreach ((string _, JsonNode? answer) in outcomeAnswers) answer!["type"] = "nearest_outcome";
+            return Response(outcomeAnswers, returnVector ? row["vector"] : null, row["vector_tag"]!);
+        }
 
         var texts = new List<string>();
         JsonObject? indexedState = request["state"] is JsonObject state && state.ContainsKey("index_ref") ? state : null;
@@ -142,16 +162,22 @@ public sealed class VennDecisionsApi
             answers[question.Name] = Answer(question, prepared, stateVector!, temperature);
         }
 
+        JsonNode? returnedVector = !returnVector ? null : stateVectors is null ? FloatArray(stateVector!) :
+            new JsonArray(stateVectors.Select(vector => (JsonNode?)FloatArray(vector)).ToArray());
+        return Response(answers, returnedVector, VectorTag.Text.ToJsonObject());
+    }
+
+    private static JsonObject Response(JsonObject answers, JsonNode? vector, JsonNode vectorTag)
+    {
         var venn = new JsonObject
         {
             ["profile"] = "venn-1",
             ["reader"] = "google/embeddinggemma-2",
             ["experimental_media"] = false,
-            ["vector_tag"] = VectorTag.Text.ToJsonObject(),
+            ["vector_tag"] = vectorTag.DeepClone(),
             ["usage_note"] = "Local inference; token accounting is not instrumented",
         };
-        if (returnVector) venn["vector"] = stateVectors is null ? FloatArray(stateVector!) :
-            new JsonArray(stateVectors.Select(vector => (JsonNode?)FloatArray(vector)).ToArray());
+        if (vector is not null) venn["vector"] = vector.DeepClone();
         return new JsonObject
         {
             ["id"] = "venn-" + Guid.NewGuid().ToString("N"),

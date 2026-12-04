@@ -45,6 +45,7 @@ Currently implemented:
   set-membership and population-shift questions over vectors or batched text.
 - In-memory index registration, indexed geometric and nearest-reference Decisions, and inline or streamed
   generic-head IndexApply questions over HTTP, including reusable prewarmed questions.
+- Tagged nearest-outcome Decisions backed by registered application-owned stores.
 
 This is not yet a complete port. The HTTP host exposes health, standard text decisions, calibration registration,
 generic-head index streaming and outcome batches; other HTTP media,

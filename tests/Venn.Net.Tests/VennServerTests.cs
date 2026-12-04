@@ -381,6 +381,31 @@ public class VennServerTests
             Assert.Equal(1, results[0]!["answers"]!["route"]!["action_probability"]!.GetValue<double>());
             Assert.True(JsonNode.DeepEquals(tag.ToJsonObject(), response["vector_tag"]));
             Assert.True(JsonNode.DeepEquals(states[0]!["vector"], results[0]!["vector"]));
+            JsonObject single = await client.DecideAsync(states[0]!.DeepClone().AsObject(),
+                new JsonObject { ["route"] = question.DeepClone() }, returnVector: true);
+            Assert.Equal("nearest_outcome", single["answers"]!["route"]!["type"]!.GetValue<string>());
+            Assert.Equal("a", single["answers"]!["route"]!["answer"]!.GetValue<string>());
+            Assert.Equal("a1", single["answers"]!["route"]!["options"]!["a"]!["evidence_ids"]![0]!.GetValue<string>());
+            Assert.True(JsonNode.DeepEquals(tag.ToJsonObject(), single["venn"]!["vector_tag"]));
+            Assert.True(JsonNode.DeepEquals(states[0]!["vector"], single["venn"]!["vector"]));
+            using HttpResponseMessage mixed = await http.PostAsJsonAsync(new Uri(new Uri(address), "/api/alpha/decisions"), new JsonObject
+            {
+                ["model"] = "venn-1",
+                ["state"] = states[0]!.DeepClone(),
+                ["questions"] = new JsonObject
+                {
+                    ["route"] = question.DeepClone(),
+                    ["other"] = new JsonObject { ["type"] = "choice", ["instructions"] = "Pick" },
+                },
+            });
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, mixed.StatusCode);
+            Assert.Contains("outcome_request", await mixed.Content.ReadAsStringAsync());
+            JsonObject wrongTag = states[0]!.DeepClone().AsObject();
+            wrongTag["tag"]!["fields"] = new JsonArray("other");
+            HttpRequestException wrongTagError = await Assert.ThrowsAsync<HttpRequestException>(() =>
+                client.DecideAsync(wrongTag, new JsonObject { ["route"] = question.DeepClone() }));
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, wrongTagError.StatusCode);
+            Assert.Contains("outcome_request", wrongTagError.Message);
 
             JsonArray invalidStates = states.DeepClone().AsArray();
             invalidStates[1]!["tag"]!["fields"] = new JsonArray("other");

@@ -33,6 +33,7 @@ public static class VennServer
         builder.WebHost.UseUrls(bindUrls);
         WebApplication app = builder.Build();
         var indexService = new VennIndexService(api);
+        outcomeApi ??= new VennOutcomeApi();
         app.Use(async (context, next) =>
         {
             if (!IsLoopbackHost(context.Request.Host.Host))
@@ -96,7 +97,7 @@ public static class VennServer
                 (header.ToString() == "1" || string.Equals(header.ToString(), "true", StringComparison.OrdinalIgnoreCase));
             try
             {
-                JsonObject result = await api.DecideWithIndexesAsync(request, returnVector, indexService, context.RequestAborted);
+                JsonObject result = await api.DecideWithIndexesAsync(request, returnVector, indexService, outcomeApi, context.RequestAborted);
                 context.Response.ContentType = "application/json";
                 await context.Response.WriteAsync(result.ToJsonString(), context.RequestAborted);
             }
@@ -174,7 +175,6 @@ public static class VennServer
                 await context.Response.Body.FlushAsync(context.RequestAborted);
             }
         });
-        outcomeApi ??= new VennOutcomeApi();
         app.MapPost("/decide-batch", async (HttpContext context) =>
         {
             if (string.Equals(context.Request.ContentType?.Split(';')[0].Trim(), "application/octet-stream", StringComparison.OrdinalIgnoreCase))
