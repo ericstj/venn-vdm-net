@@ -50,6 +50,27 @@ public class VennServerTests
             JsonObject indexed = await decisionClient.DecideAsync(new JsonObject { ["index_ref"] = index },
                 new JsonObject { ["odd"] = new JsonObject { ["type"] = "set_membership" } });
             Assert.Equal(3, indexed["answers"]!["odd"]!["distances"]!.AsArray().Count);
+            using HttpResponseMessage applied = await http.PostAsJsonAsync("/api/alpha/decisions", new
+            {
+                model = "venn-1",
+                state = new { index_ref = index },
+                questions = new
+                {
+                    apply = new
+                    {
+                        type = "index_apply",
+                        instructions_vec = VectorFor("Select a route"),
+                        options = new[] { new { label = "first", vector = VectorFor("first") }, new { label = "second", vector = VectorFor("second") } },
+                        row_cap = 2,
+                        batch_size = 1,
+                    },
+                },
+            });
+            Assert.Equal(HttpStatusCode.OK, applied.StatusCode);
+            JsonNode appliedAnswer = (await applied.Content.ReadFromJsonAsync<JsonObject>())!["answers"]!["apply"]!;
+            Assert.Equal(2, appliedAnswer["batches"]!.GetValue<int>());
+            Assert.Equal(new[] { "a", "b" }, appliedAnswer["rows"]!.AsArray().Select(row => row!["id"]!.GetValue<string>()));
+            Assert.Equal(0.9999423027038574, appliedAnswer["rows"]![0]!["probabilities"]!["first"]!.GetValue<double>(), 5);
 
             using HttpResponseMessage invalidK = await http.PostAsJsonAsync("/api/alpha/decisions", new
             {
@@ -82,6 +103,20 @@ public class VennServerTests
             Assert.Equal(HttpStatusCode.OK, prewarm.StatusCode);
             string reference = (await prewarm.Content.ReadFromJsonAsync<JsonObject>())!["question_ref"]!.GetValue<string>();
             Assert.Equal(1, embeds);
+            JsonObject prewarmed = await decisionClient.DecideAsync(new JsonObject { ["index_ref"] = index }, new JsonObject
+            {
+                ["apply"] = new JsonObject { ["type"] = "index_apply", ["question_ref"] = reference, ["row_cap"] = 1 },
+            });
+            Assert.Equal("a", prewarmed["answers"]!["apply"]!["rows"]![0]!["id"]!.GetValue<string>());
+            Assert.Equal(1, embeds);
+            using HttpResponseMessage overrideQuestion = await http.PostAsJsonAsync("/api/alpha/decisions", new
+            {
+                model = "venn-1",
+                state = new { index_ref = index },
+                questions = new { apply = new { type = "index_apply", question_ref = reference, instructions = "Changed" } },
+            });
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, overrideQuestion.StatusCode);
+            Assert.Contains("prewarm_override", await overrideQuestion.Content.ReadAsStringAsync());
             using HttpResponseMessage streamed = await http.PostAsJsonAsync($"/index-apply/{index}", new { question_ref = reference });
             Assert.Equal(HttpStatusCode.OK, streamed.StatusCode);
             Assert.Equal("application/x-ndjson", streamed.Content.Headers.ContentType!.MediaType);

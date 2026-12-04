@@ -84,7 +84,7 @@ public sealed class VennDecisionsApi
         {
             if (node is not JsonObject question) throw Error("question_shape", "Each question must be an object");
             string? type = ReadString(question["type"]);
-            if (type is "set_membership" or "population_shift" or "nearest_reference")
+            if (type is "set_membership" or "population_shift" or "nearest_reference" or "index_apply")
             {
                 JsonNode? population = type == "population_shift" ? question["batch_b"] :
                     type == "set_membership" ? question.ContainsKey("set") ? question["set"] : question["members"] : null;
@@ -113,6 +113,11 @@ public sealed class VennDecisionsApi
             if (!mapped.TryGetValue(name, out MappedQuestion? question))
             {
                 JsonObject extension = (JsonObject)node!;
+                if (ReadString(extension["type"]) == "index_apply")
+                {
+                    answers[name] = await ApplyIndexAsync(extension, stateVectors, registeredIndex, indexes, cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
                 float[][]? population = extensionTextIndices.TryGetValue(name, out int[]? indices)
                     ? EmbeddedRows(indices, vectors) : null;
                 answers[name] = ReadString(extension["type"]) switch
@@ -156,6 +161,30 @@ public sealed class VennDecisionsApi
             ["usage"] = new JsonObject { ["input_tokens"] = 0, ["output_tokens"] = 0, ["cost"] = 0 },
             ["venn"] = venn,
         };
+    }
+
+    private async Task<JsonObject> ApplyIndexAsync(JsonObject question, float[][]? states, VennIndexService.Index? index,
+        VennIndexService? indexes, CancellationToken cancellationToken)
+    {
+        if (states is null) throw Error("index_input", "IndexApply requires multiple rows", 422);
+        index ??= new VennIndexService.Index(Enumerable.Range(0, states.Length)
+            .Select(i => (JsonNode)JsonValue.Create(i)!).ToArray(), states, null);
+        indexes ??= new VennIndexService(this);
+        VennIndexService.StreamRequest stream = await indexes.PrepareStreamAsync(index, question, true, cancellationToken).ConfigureAwait(false);
+        var rows = new JsonArray();
+        int batches = 0;
+        for (int offset = 0; offset < stream.Count;)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int count = Math.Min(stream.BatchSize, stream.Count - offset);
+            var batch = new float[count][];
+            Array.Copy(stream.Vectors, offset, batch, 0, count);
+            DecisionResult[] decisions = stream.Question.Choice(batch, stream.Threshold, stream.Temperature);
+            for (int i = 0; i < count; i++) rows.Add(VennIndexService.Row(decisions[i], stream.Ids[offset + i]));
+            offset += count;
+            batches++;
+        }
+        return new JsonObject { ["type"] = "index_apply", ["rows"] = rows, ["batches"] = batches };
     }
 
     private JsonObject NearestReference(JsonObject question, float[]? state, VennIndexService? indexes)
@@ -569,11 +598,13 @@ public sealed class VennDecisionsApi
     private static string? ReadString(JsonNode? value)
         => value is JsonValue json && json.TryGetValue<string>(out string? text) ? text : null;
 
-    private static bool TryNumber(JsonValue value, out double result)
+    internal static bool TryNumber(JsonValue value, out double result)
     {
         if (value.TryGetValue<double>(out result)) return true;
         if (value.TryGetValue<float>(out float single)) { result = single; return true; }
         if (value.TryGetValue<decimal>(out decimal decimalValue)) { result = (double)decimalValue; return true; }
+        if (value.TryGetValue<int>(out int integer)) { result = integer; return true; }
+        if (value.TryGetValue<uint>(out uint unsignedInteger)) { result = unsignedInteger; return true; }
         if (value.TryGetValue<long>(out long longValue)) { result = longValue; return true; }
         if (value.TryGetValue<ulong>(out ulong unsignedValue)) { result = unsignedValue; return true; }
         result = 0;

@@ -168,19 +168,7 @@ public static class VennServer
                 DecisionResult[] decisions = await Task.Run(() => stream.Question.Choice(vectors, stream.Threshold, stream.Temperature), context.RequestAborted);
                 var rows = new JsonArray();
                 for (int i = 0; i < count; i++)
-                {
-                    DecisionResult decision = decisions[i];
-                    var probabilities = new JsonObject();
-                    foreach ((string label, double probability) in decision.Probabilities) probabilities[label] = probability;
-                    rows.Add(new JsonObject
-                    {
-                        ["id"] = stream.Ids[offset + i].DeepClone(),
-                        ["answer"] = decision.Answer,
-                        ["probabilities"] = probabilities,
-                        ["confidence"] = decision.Confidence,
-                        ["calibrated"] = decision.Calibrated,
-                    });
-                }
+                    rows.Add(VennIndexService.Row(decisions[i], stream.Ids[offset + i]));
                 string line = new JsonObject { ["offset"] = offset, ["rows"] = rows }.ToJsonString() + "\n";
                 await context.Response.WriteAsync(line, context.RequestAborted);
                 await context.Response.Body.FlushAsync(context.RequestAborted);

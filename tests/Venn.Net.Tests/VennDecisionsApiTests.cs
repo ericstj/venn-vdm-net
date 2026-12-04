@@ -7,6 +7,43 @@ namespace VennNetTests;
 public class VennDecisionsApiTests
 {
     [Fact]
+    public async Task AppliesQuestionsToTextRowsWithInlineLimits()
+    {
+        VennDecisionsApi api = CreateApi((texts, _) => Task.FromResult(texts.Select(VectorFor).ToArray()));
+        var request = new JsonObject
+        {
+            ["model"] = "venn-1",
+            ["state"] = new JsonObject { ["texts"] = new JsonArray("first", "second") },
+            ["questions"] = new JsonObject
+            {
+                ["apply"] = new JsonObject
+                {
+                    ["type"] = "index_apply",
+                    ["instructions"] = "Select a route",
+                    ["options"] = new JsonArray("first", "second"),
+                    ["batch_size"] = 1,
+                    ["threshold"] = 1,
+                },
+            },
+        };
+        JsonNode answer = (await api.DecideAsync(request))["answers"]!["apply"]!;
+        Assert.Equal(2, answer["batches"]!.GetValue<int>());
+        Assert.Equal(0, answer["rows"]![0]!["id"]!.GetValue<int>());
+        Assert.Equal("none", answer["rows"]![0]!["answer"]!.GetValue<string>());
+        request["questions"]!["apply"]!["row_cap"] = 0;
+        answer = (await api.DecideAsync(request))["answers"]!["apply"]!;
+        Assert.Empty(answer["rows"]!.AsArray());
+        Assert.Equal(0, answer["batches"]!.GetValue<int>());
+        request["questions"]!["apply"]!["row_cap"] = 513;
+        VennDecisionApiException error = await Assert.ThrowsAsync<VennDecisionApiException>(() => api.DecideAsync(request));
+        Assert.Equal("stream_required", error.Code);
+        Assert.Equal(413, error.Status);
+        request["state"] = "first";
+        error = await Assert.ThrowsAsync<VennDecisionApiException>(() => api.DecideAsync(request));
+        Assert.Equal("index_input", error.Code);
+    }
+
+    [Fact]
     public async Task EmbedsTextPopulationsInOneBatchForGeometricQuestions()
     {
         var batches = new List<string[]>();
@@ -256,7 +293,7 @@ public class VennDecisionsApiTests
         {
             ["model"] = "venn-1",
             ["state"] = "state",
-            ["questions"] = new JsonObject { ["q"] = new JsonObject { ["type"] = "index_apply" } },
+            ["questions"] = new JsonObject { ["q"] = new JsonObject { ["type"] = "unknown" } },
         };
         VennDecisionApiException error = await Assert.ThrowsAsync<VennDecisionApiException>(() => api.DecideAsync(unsupported));
         Assert.Equal("question_type", error.Code);

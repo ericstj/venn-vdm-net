@@ -77,16 +77,22 @@ internal sealed class VennIndexService(VennDecisionsApi api)
         return handle;
     }
 
-    internal async Task<StreamRequest> PrepareStreamAsync(string handle, JsonObject request, CancellationToken cancellationToken)
+    internal Task<StreamRequest> PrepareStreamAsync(string handle, JsonObject request, CancellationToken cancellationToken)
+        => PrepareStreamAsync(GetIndex(handle), request, false, cancellationToken);
+
+    internal async Task<StreamRequest> PrepareStreamAsync(Index index, JsonObject request, bool inline, CancellationToken cancellationToken)
     {
-        if (!_indexes.TryGetValue(handle, out Index? index)) throw Error("index_handle", "Missing index handle", 404);
         ValidateQuestionType(request);
+        if (inline && request.ContainsKey("question_ref") && request.Any(pair =>
+            pair.Key is not ("type" or "question_ref" or "threshold" or "row_cap" or "batch_size")))
+            throw Error("prewarm_override", "Re-register changed options or instructions");
         Question question = await PrepareAsync(request, cancellationToken).ConfigureAwait(false);
         JsonObject defaults = question.Definition;
         bool hasCap = request.ContainsKey("row_cap") || defaults.ContainsKey("row_cap");
         bool hasBatch = request.ContainsKey("batch_size") || defaults.ContainsKey("batch_size");
         int cap = Limit(request.ContainsKey("row_cap") ? request["row_cap"] : defaults["row_cap"], hasCap, index.Vectors.Length, 0, 1_000_000);
         int batch = Limit(request.ContainsKey("batch_size") ? request["batch_size"] : defaults["batch_size"], hasBatch, 65_536, 1, 65_536);
+        if (inline && cap > 512) throw Error("stream_required", "Use /index-apply for responses above 512 rows", 413);
         double? threshold = request["threshold"] is null ? null : Number(request["threshold"], "threshold");
         if (threshold is < 0 or > 1) throw Error("threshold", "Threshold must be in [0,1]");
         string? family = Text(request["family"]) ?? question.Family;
@@ -197,11 +203,24 @@ internal sealed class VennIndexService(VennDecisionsApi api)
 
     private static double Number(JsonNode? node, string code)
     {
-        if (node is JsonValue json && json.TryGetValue<double>(out double value) && double.IsFinite(value)) return value;
+        if (node is JsonValue json && VennDecisionsApi.TryNumber(json, out double value) && double.IsFinite(value)) return value;
         throw Error(code, "Threshold must be in [0,1]");
     }
 
     private static string IdKey(JsonValue value) => Text(value) ?? value.ToJsonString();
+    internal static JsonObject Row(DecisionResult decision, JsonNode id)
+    {
+        var probabilities = new JsonObject();
+        foreach ((string label, double probability) in decision.Probabilities) probabilities[label] = probability;
+        return new JsonObject
+        {
+            ["id"] = id.DeepClone(),
+            ["answer"] = decision.Answer,
+            ["probabilities"] = probabilities,
+            ["confidence"] = decision.Confidence,
+            ["calibrated"] = decision.Calibrated,
+        };
+    }
     private static string? Text(JsonNode? node) => node is JsonValue json && json.TryGetValue<string>(out string? text) ? text : null;
     private static VennDecisionApiException Error(string code, string message, int status = 422) => new(code, message, status);
     private static JsonNode Canonical(JsonNode node) => node switch
