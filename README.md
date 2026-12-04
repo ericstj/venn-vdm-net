@@ -17,7 +17,8 @@ Currently implemented:
 - Weaviate outcome search and a text-vector batch reader for unnamed or named vectors.
 - FAISS outcome search and a pinned text-vector batch reader for sequential-ID indexes, in the optional
   `Venn.Net.Faiss` project using the prerelease community `Faiss.NET` binding.
-- LanceDB outcome search in the optional `Venn.Net.LanceDB` project using the community LanceDB binding.
+- LanceDB outcome search and a pinned text-vector batch reader in the optional `Venn.Net.LanceDB`
+  project using the community LanceDB binding.
 - EmbeddingGemma 2 text and RGB image inference through ONNX Runtime in the separate
   `Venn.Net.EmbeddingGemma` project; the text reader implements `IEmbeddingGenerator<string, Embedding<float>>`.
 - Trainable multinomial linear Choice heads with L-BFGS, stratified cross-validation
@@ -57,6 +58,8 @@ search; float16 exact-key overrides use caller-supplied key-to-position maps.
 LanceDB outcome searches use prefiltered L2 queries and check out the latest version before
 reading. The caller owns the table and must serialize searches with writes and checkout operations.
 The synchronous adapter blocks on the binding's async API and does not support exact-key overrides.
+The vector reader streams Arrow batches with float32 or float64 list vectors and string, Boolean,
+or numeric scalar outcomes; its synchronous enumeration also blocks on the binding's async API.
 The binding includes native libraries for Windows x64, Linux x64 and macOS arm64.
 
 The generic head's probabilities are not calibrated for a particular task; see
