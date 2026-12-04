@@ -48,13 +48,21 @@ internal sealed class VennIndexService(VennDecisionsApi api)
         hash.AppendData(Encoding.UTF8.GetBytes(ids.ToJsonString()));
         hash.AppendData(Encoding.UTF8.GetBytes(request["outcomes"]?.ToJsonString() ?? "null"));
         string handle = Convert.ToHexStringLower(hash.GetHashAndReset());
-        _indexes[handle] = new Index(parsedIds, parsedVectors);
+        JsonNode?[]? parsedOutcomes = (request["outcomes"] as JsonArray)?.Select(outcome => outcome?.DeepClone()).ToArray();
+        _indexes[handle] = new Index(parsedIds, parsedVectors, parsedOutcomes);
         return handle;
     }
 
     internal void DeleteIndex(string handle)
     {
         if (!_indexes.TryRemove(handle, out _)) throw Error("index_handle", "Missing index handle", 404);
+    }
+
+    internal Index GetIndex(string? handle)
+    {
+        if (handle is null || !_indexes.TryGetValue(handle, out Index? index))
+            throw Error("index_handle", "Missing index handle", 404);
+        return index;
     }
 
     internal async Task<string> RegisterQuestionAsync(JsonObject request, CancellationToken cancellationToken)
@@ -204,7 +212,7 @@ internal sealed class VennIndexService(VennDecisionsApi api)
         _ => node.DeepClone(),
     };
 
-    private sealed record Index(JsonNode[] Ids, float[][] Vectors);
+    internal sealed record Index(JsonNode[] Ids, float[][] Vectors, JsonNode?[]? Outcomes);
     private sealed record Question(PreparedQuestion Prepared, string? Family, JsonObject Definition);
     internal sealed record StreamRequest(JsonNode[] Ids, float[][] Vectors, PreparedQuestion Question,
         int Count, int BatchSize, double? Threshold, double? Temperature);

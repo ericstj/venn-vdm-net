@@ -43,8 +43,8 @@ Currently implemented:
 - An HTTP client for the Decisions and tagged-vector batch endpoints.
 - A Decisions API translator for standard text Choice, Score and Noul questions and geometric
   set-membership and population-shift questions over vectors or batched text.
-- In-memory index registration and streamed generic-head IndexApply questions over HTTP,
-  including reusable prewarmed questions.
+- In-memory index registration, indexed geometric and nearest-reference Decisions, and streamed
+  generic-head IndexApply questions over HTTP, including reusable prewarmed questions.
 
 This is not yet a complete port. The HTTP host exposes health, standard text decisions, calibration registration,
 generic-head index streaming and outcome batches; other HTTP media,

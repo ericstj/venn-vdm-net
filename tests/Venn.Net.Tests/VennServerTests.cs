@@ -33,6 +33,42 @@ public class VennServerTests
             using HttpResponseMessage registration = await http.PostAsJsonAsync("/indexes", new { vectors, ids = new[] { "a", "b", "c" }, outcomes = new[] { 1, 2, 3 } });
             Assert.Equal(HttpStatusCode.OK, registration.StatusCode);
             string index = (await registration.Content.ReadFromJsonAsync<JsonObject>())!["index_ref"]!.GetValue<string>();
+            var decisionClient = new VennClient(http, address);
+            JsonObject nearest = await decisionClient.DecideAsync(
+                new JsonObject { ["vector"] = new JsonArray(vectors[0].Select(value => (JsonNode?)JsonValue.Create(value)).ToArray()) },
+                new JsonObject { ["near"] = new JsonObject { ["type"] = "nearest_reference", ["store"] = index, ["k"] = 2 } });
+            Assert.Equal("1", nearest["answers"]!["near"]!["answer"]!.GetValue<string>());
+            Assert.Equal(0.7219099402427673, nearest["answers"]!["near"]!["confidence"]!.GetValue<double>(), 6);
+            Assert.Equal(new[] { "a", "c" }, nearest["answers"]!["near"]!["evidence_ids"]!.AsArray().Select(id => id!.GetValue<string>()));
+            using HttpResponseMessage numericRegistration = await http.PostAsJsonAsync("/indexes", new { vectors = vectors[..2], ids = new[] { 11, 22 }, outcomes = new[] { "first", "second" } });
+            string numericIndex = (await numericRegistration.Content.ReadFromJsonAsync<JsonObject>())!["index_ref"]!.GetValue<string>();
+            JsonObject abstained = await decisionClient.DecideAsync(
+                new JsonObject { ["vector"] = new JsonArray(vectors[0].Select(value => (JsonNode?)JsonValue.Create(value)).ToArray()) },
+                new JsonObject { ["near"] = new JsonObject { ["type"] = "nearest_reference", ["store"] = numericIndex, ["threshold"] = 1 } });
+            Assert.Equal("none", abstained["answers"]!["near"]!["answer"]!.GetValue<string>());
+            Assert.Equal(11, abstained["answers"]!["near"]!["evidence_ids"]![0]!.GetValue<int>());
+            JsonObject indexed = await decisionClient.DecideAsync(new JsonObject { ["index_ref"] = index },
+                new JsonObject { ["odd"] = new JsonObject { ["type"] = "set_membership" } });
+            Assert.Equal(3, indexed["answers"]!["odd"]!["distances"]!.AsArray().Count);
+
+            using HttpResponseMessage invalidK = await http.PostAsJsonAsync("/api/alpha/decisions", new
+            {
+                model = "venn-1",
+                state = new { vector = vectors[0] },
+                questions = new { near = new { type = "nearest_reference", store = index, k = 0 } },
+            });
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, invalidK.StatusCode);
+            Assert.Contains("nearest_k", await invalidK.Content.ReadAsStringAsync());
+            using HttpResponseMessage unlabeledRegistration = await http.PostAsJsonAsync("/indexes", new { vectors = vectors[..2], ids = new[] { "x", "y" } });
+            string unlabeled = (await unlabeledRegistration.Content.ReadFromJsonAsync<JsonObject>())!["index_ref"]!.GetValue<string>();
+            using HttpResponseMessage invalidLabels = await http.PostAsJsonAsync("/api/alpha/decisions", new
+            {
+                model = "venn-1",
+                state = new { vector = vectors[0] },
+                questions = new { near = new { type = "nearest_reference", store = unlabeled } },
+            });
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, invalidLabels.StatusCode);
+            Assert.Contains("nearest_input", await invalidLabels.Content.ReadAsStringAsync());
             var question = new JsonObject
             {
                 ["type"] = "index_apply",
@@ -91,6 +127,13 @@ public class VennServerTests
             Assert.Equal(HttpStatusCode.OK, deleted.StatusCode);
             using HttpResponseMessage missing = await http.PostAsJsonAsync($"/index-apply/{index}", new { question_ref = reference });
             Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+            using HttpResponseMessage missingDecision = await http.PostAsJsonAsync("/api/alpha/decisions", new
+            {
+                model = "venn-1",
+                state = new { index_ref = index },
+                questions = new { odd = new { type = "set_membership" } },
+            });
+            Assert.Equal(HttpStatusCode.NotFound, missingDecision.StatusCode);
         }
         finally { await app.StopAsync(); }
     }

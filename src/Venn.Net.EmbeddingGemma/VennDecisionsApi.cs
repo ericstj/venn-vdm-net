@@ -51,8 +51,12 @@ public sealed class VennDecisionsApi
         => _embed(texts, cancellationToken);
 
     /// <summary>Translate and answer a standard text Decisions API request.</summary>
-    public async Task<JsonObject> DecideAsync(JsonObject request, bool returnVector = false,
+    public Task<JsonObject> DecideAsync(JsonObject request, bool returnVector = false,
         CancellationToken cancellationToken = default)
+        => DecideWithIndexesAsync(request, returnVector, null, cancellationToken);
+
+    internal async Task<JsonObject> DecideWithIndexesAsync(JsonObject request, bool returnVector,
+        VennIndexService? indexes, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         string? model = ReadString(request["model"]);
@@ -65,9 +69,12 @@ public sealed class VennDecisionsApi
             throw Error("question_name", "Question names must be nonempty strings");
 
         var texts = new List<string>();
-        int[]? stateTextIndices = TryTextRows(request["state"], texts);
-        float[]? stateVector = TryVectorState(request["state"]);
-        float[][]? stateVectors = TryVectorStates(request["state"]);
+        JsonObject? indexedState = request["state"] is JsonObject state && state.ContainsKey("index_ref") ? state : null;
+        if (indexedState is not null) CheckProfile(indexedState);
+        VennIndexService.Index? registeredIndex = indexedState is null ? null : ResolveIndex(indexes, indexedState["index_ref"]);
+        int[]? stateTextIndices = registeredIndex is null ? TryTextRows(request["state"], texts) : null;
+        float[]? stateVector = registeredIndex is null ? TryVectorState(request["state"]) : null;
+        float[][]? stateVectors = registeredIndex?.Vectors ?? TryVectorStates(request["state"]);
         int stateIndex = -1;
         if (stateVector is null && stateVectors is null && stateTextIndices is null)
             stateIndex = AddText(StateText(request["state"]), texts);
@@ -77,10 +84,10 @@ public sealed class VennDecisionsApi
         {
             if (node is not JsonObject question) throw Error("question_shape", "Each question must be an object");
             string? type = ReadString(question["type"]);
-            if (type is "set_membership" or "population_shift")
+            if (type is "set_membership" or "population_shift" or "nearest_reference")
             {
                 JsonNode? population = type == "population_shift" ? question["batch_b"] :
-                    question.ContainsKey("set") ? question["set"] : question["members"];
+                    type == "set_membership" ? question.ContainsKey("set") ? question["set"] : question["members"] : null;
                 if (TryTextRows(population, texts) is { } indices) extensionTextIndices.Add(name, indices);
                 continue;
             }
@@ -108,10 +115,15 @@ public sealed class VennDecisionsApi
                 JsonObject extension = (JsonObject)node!;
                 float[][]? population = extensionTextIndices.TryGetValue(name, out int[]? indices)
                     ? EmbeddedRows(indices, vectors) : null;
-                answers[name] = ReadString(extension["type"]) == "set_membership"
-                    ? Membership(extension, stateVector, stateVectors, population) : Shift(extension, stateVectors, population);
+                answers[name] = ReadString(extension["type"]) switch
+                {
+                    "set_membership" => Membership(extension, stateVector, stateVectors, population),
+                    "population_shift" => Shift(extension, stateVectors, population),
+                    _ => NearestReference(extension, stateVector, indexes),
+                };
                 continue;
             }
+
             VennOption[] options = question.Criteria.Select((criterion, index) =>
                 new VennOption($"option-{index}", vectors[criterion.TextIndex])).ToArray();
             PreparedQuestion prepared = _model.Prepare(vectors[question.InstructionsIndex], options);
@@ -145,6 +157,52 @@ public sealed class VennDecisionsApi
             ["venn"] = venn,
         };
     }
+
+    private JsonObject NearestReference(JsonObject question, float[]? state, VennIndexService? indexes)
+    {
+        double? threshold = ReadThreshold(question);
+        VennIndexService.Index index = ResolveIndex(indexes, question.ContainsKey("store") ? question["store"] : question["index_ref"]);
+        if (state is null || index.Outcomes is null)
+            throw Error("nearest_input", "NearestReference needs one vector and labeled store", 422);
+        string[] labels = index.Outcomes.Select(value => "_" + Label(value)).ToArray();
+        if (labels.Distinct(StringComparer.Ordinal).Count() < 2)
+            throw Error("nearest_labels", "Need at least two reference outcomes", 422);
+        int k = 5;
+        if (question.ContainsKey("k") && (question["k"] is not JsonValue json || !json.TryGetValue(out k)) || k is < 1 or > 100)
+            throw Error("nearest_k", "Reference count must be in 1..100", 422);
+        string family = ReadString(question["family"]) ?? "";
+        double temperature = _model.Temperature;
+        if (Calibrations is not null && Calibrations.Temperatures.TryGetValue(family + "/NearestReference", out double calibrated))
+            temperature = calibrated;
+        string[] positions = Enumerable.Range(0, labels.Length).Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        NearestReferenceResult result = GeometricDecisions.NearestReference(state, index.Vectors, labels, positions, k, temperature, threshold);
+        string label = result.PredictedLabel[1..];
+        var probabilities = new JsonObject { [label] = result.Probability, ["none"] = 1 - result.Probability };
+        return new JsonObject
+        {
+            ["type"] = "nearest_reference",
+            ["answer"] = result.Answer == "none" ? "none" : label,
+            ["probabilities"] = probabilities,
+            ["confidence"] = result.Probability,
+            ["calibrated"] = false,
+            ["evidence_ids"] = new JsonArray(result.EvidenceIds.Select(id =>
+                (JsonNode?)index.Ids[int.Parse(id, System.Globalization.CultureInfo.InvariantCulture)].DeepClone()).ToArray()),
+            ["margin"] = result.Margin,
+            ["none_semantics"] = "cannot affirm nearest outcome; not calibrated corpus-wide OOD",
+        };
+    }
+
+    private static string Label(JsonNode? value)
+    {
+        if (value is null) return "None";
+        if (value is not JsonValue json) throw Error("nearest_labels", "Reference outcomes must be scalar labels", 422);
+        if (json.TryGetValue<string>(out string? text)) return text;
+        if (json.TryGetValue<bool>(out bool boolean)) return boolean ? "True" : "False";
+        return json.ToJsonString();
+    }
+
+    private static VennIndexService.Index ResolveIndex(VennIndexService? indexes, JsonNode? reference)
+        => indexes?.GetIndex(ReadString(reference)) ?? throw Error("index_handle", "Missing index handle", 404);
 
     private static MappedQuestion ParseQuestion(string name, JsonObject question, List<string> texts, bool allowFamily)
     {

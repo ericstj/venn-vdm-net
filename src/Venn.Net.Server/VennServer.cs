@@ -32,6 +32,7 @@ public static class VennServer
         ValidateLoopbackUrls(bindUrls);
         builder.WebHost.UseUrls(bindUrls);
         WebApplication app = builder.Build();
+        var indexService = new VennIndexService(api);
         app.Use(async (context, next) =>
         {
             if (!IsLoopbackHost(context.Request.Host.Host))
@@ -95,7 +96,7 @@ public static class VennServer
                 (header.ToString() == "1" || string.Equals(header.ToString(), "true", StringComparison.OrdinalIgnoreCase));
             try
             {
-                JsonObject result = await api.DecideAsync(request, returnVector, context.RequestAborted);
+                JsonObject result = await api.DecideWithIndexesAsync(request, returnVector, indexService, context.RequestAborted);
                 context.Response.ContentType = "application/json";
                 await context.Response.WriteAsync(result.ToJsonString(), context.RequestAborted);
             }
@@ -119,7 +120,6 @@ public static class VennServer
                 await context.Response.WriteAsJsonAsync(new { deleted = true }, context.RequestAborted);
             });
         }
-        var indexService = new VennIndexService(api);
         app.MapPost("/indexes", async (HttpContext context) =>
         {
             JsonObject? request = await ReadObject(context);
