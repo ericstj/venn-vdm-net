@@ -11,6 +11,7 @@ Currently implemented:
   with vector tags, filtering and epsilon-greedy actions.
 - Single and batched nearest-outcome decisions over application-owned `IOutcomeAdapter` implementations.
 - A PostgreSQL/pgvector outcome adapter using a caller-owned `DbConnection` and parameterized filters.
+- A Qdrant outcome adapter using a caller-owned `HttpClient`, with prefiltered indexed or exact search.
 - Text-only EmbeddingGemma 2 inference through ONNX Runtime, implementing
   `IEmbeddingGenerator<string, Embedding<float>>` in the separate `Venn.Net.EmbeddingGemma` project.
 - Trainable multinomial linear Choice heads with L-BFGS, stratified cross-validation
@@ -363,6 +364,13 @@ The store copies input vectors and metadata. Filters are applied before nearest-
 selection; `exactMatch` compares float16 keys and returns a single exact case per option.
 Exploration and unsupported-value priors affect `Action`, not the measured `Answer`.
 
+Use `OutcomeAdapterService` to make the same decisions with a caller-owned store.
+For example, `new QdrantOutcomeAdapter(httpClient, endpoint, "cases", tag)` uses the
+collection's unnamed Euclidean vector and `option`/`outcome` payload fields. Qdrant
+uses its index by default; `exact: true` requests exhaustive search. Approximate search
+can change the evidence and decision. Neither Qdrant nor pgvector supports the separate
+`exactMatch` float16-key override.
+
 With at least 320 cases across the selected options, compile a bilinear head using
 behavior cloning or advantage-weighted regression (AWR):
 
@@ -418,6 +426,8 @@ executable with its dependencies installed. Python is also used to regenerate th
 oracle fixtures; see the generator scripts in `tests\Venn.Net.Tests`.
 To run the pgvector integration test, set `VENN_PGVECTOR_CONNECTION_STRING` to a
 PostgreSQL database with the pgvector extension installed; the test uses a temporary table.
+Set `VENN_QDRANT_ENDPOINT` to a Qdrant server to run the Qdrant integration test,
+which creates and deletes a uniquely named collection.
 
 ## Benchmarks
 
