@@ -12,6 +12,21 @@ public class OutcomeTests
     private static readonly VectorTag Tag = new("experimental:test", new string('a', 40), "test", 2);
 
     [Fact]
+    public void NumericFiltersCompareValuesAcrossScalarTypesWithoutLosingLargeIntegerPrecision()
+    {
+        var store = new OutcomeStore(Tag);
+        store.Add("a", "small", [1, 0], 1, new Dictionary<string, object?> { ["n"] = 2L });
+        store.Add("a", "large", [1, 0], 2, new Dictionary<string, object?> { ["n"] = 9007199254740993UL });
+        IReadOnlyList<OutcomeEvidence> Search(object value) => store.Search([[1, 0]], ["a"], 10,
+            new Dictionary<string, object?> { ["n"] = value })["a"][0];
+        Assert.Equal("small", Assert.Single(Search(2)).Id);
+        Assert.Equal("small", Assert.Single(Search(2.0)).Id);
+        Assert.Equal("large", Assert.Single(Search(9007199254740993L)).Id);
+        Assert.Empty(Search(9007199254740992.0));
+        Assert.Empty(Search(true));
+    }
+
+    [Fact]
     public void DecisionsMatchUpstreamFaissAdapter()
     {
         using JsonDocument oracle = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "outcome_oracle.json")));

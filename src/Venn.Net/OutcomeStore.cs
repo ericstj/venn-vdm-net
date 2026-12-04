@@ -398,8 +398,45 @@ public sealed class OutcomeStore : IOutcomeAdapter
     private static bool Matches(Dictionary<string, object?> metadata, IReadOnlyDictionary<string, object?> filters)
     {
         foreach (KeyValuePair<string, object?> pair in filters)
-            if (!Equals(metadata.GetValueOrDefault(pair.Key), pair.Value)) return false;
+            if (!ScalarEquals(metadata.GetValueOrDefault(pair.Key), pair.Value)) return false;
         return true;
+    }
+
+    private static bool ScalarEquals(object? left, object? right)
+    {
+        bool leftInteger = TryInteger(left, out System.Numerics.BigInteger a);
+        bool rightInteger = TryInteger(right, out System.Numerics.BigInteger b);
+        if (leftInteger && rightInteger) return a == b;
+        if (leftInteger && TryFloating(right, out double y)) return Math.Truncate(y) == y && a == new System.Numerics.BigInteger(y);
+        if (rightInteger && TryFloating(left, out double x)) return Math.Truncate(x) == x && b == new System.Numerics.BigInteger(x);
+        if (TryFloating(left, out x) && TryFloating(right, out y)) return x == y;
+        return Equals(left, right);
+    }
+
+    private static bool TryInteger(object? value, out System.Numerics.BigInteger result)
+    {
+        switch (value)
+        {
+            case byte n: result = n; return true;
+            case sbyte n: result = n; return true;
+            case short n: result = n; return true;
+            case ushort n: result = n; return true;
+            case int n: result = n; return true;
+            case uint n: result = n; return true;
+            case long n: result = n; return true;
+            case ulong n: result = n; return true;
+            default: result = default; return false;
+        }
+    }
+
+    private static bool TryFloating(object? value, out double result)
+    {
+        switch (value)
+        {
+            case float n: result = n; return true;
+            case double n: result = n; return true;
+            default: result = default; return false;
+        }
     }
 
     private static int LastHalfKeyMatch(OptionCases rows, int[]? eligible, float[] query)

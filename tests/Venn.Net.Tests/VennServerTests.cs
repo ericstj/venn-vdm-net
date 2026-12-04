@@ -84,6 +84,65 @@ public class VennServerTests
     }
 
     [Fact]
+    public async Task AnswersTaggedOutcomeBatchesOverLoopback()
+    {
+        VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));
+        var api = new VennDecisionsApi(model, (texts, _) => Task.FromResult(texts.Select(VectorFor).ToArray()));
+        var tag = new VectorTag("experimental:test", new string('a', 40), "test", 3, "state");
+        var store = new OutcomeStore(tag);
+        store.Add("a", "a1", [1, 0, 0], 5, new Dictionary<string, object?> { ["group"] = "one", ["rank"] = 2L });
+        store.Add("a", "a2", [0, 1, 0], 1, new Dictionary<string, object?> { ["group"] = "one", ["rank"] = 2L });
+        store.Add("a", "excluded", [1, 0, 0], -100, new Dictionary<string, object?> { ["group"] = "other" });
+        store.Add("b", "b1", [1, 0, 0], 3, new Dictionary<string, object?> { ["group"] = "one", ["rank"] = 2L });
+        var outcomes = new VennOutcomeApi();
+        string handle = outcomes.RegisterStore(store);
+        await using WebApplication app = VennServer.CreateApp(api, "http://127.0.0.1:0", null, outcomes);
+        await app.StartAsync();
+        try
+        {
+            string address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+            using var http = new HttpClient();
+            var client = new VennClient(http, address);
+            JsonObject question = new()
+            {
+                ["type"] = "nearest_outcome",
+                ["store"] = handle,
+                ["options"] = new JsonArray("a", "b"),
+                ["k"] = 1,
+                ["filters"] = new JsonObject { ["group"] = "one", ["rank"] = 2 },
+            };
+            JsonArray states = new()
+                {
+                    new JsonObject { ["vector"] = new JsonArray(1, 0, 0), ["tag"] = tag.ToJsonObject() },
+                    new JsonObject { ["vector"] = new JsonArray(0, 1, 0), ["tag"] = tag.ToJsonObject() },
+                };
+            JsonObject response = await client.DecideBatchAsync(states, new JsonObject { ["route"] = question }, epsilon: [0, 0]);
+            JsonArray results = response["results"]!.AsArray();
+            Assert.Equal(2, results.Count);
+            Assert.Equal("a", results[0]!["answers"]!["route"]!["answer"]!.GetValue<string>());
+            Assert.Equal("b", results[1]!["answers"]!["route"]!["answer"]!.GetValue<string>());
+            Assert.Equal(5, results[0]!["answers"]!["route"]!["options"]!["a"]!["mean"]!.GetValue<double>());
+            Assert.Equal("a1", results[0]!["answers"]!["route"]!["options"]!["a"]!["evidence_ids"]![0]!.GetValue<string>());
+            Assert.Equal(1, results[0]!["answers"]!["route"]!["action_probability"]!.GetValue<double>());
+            Assert.True(JsonNode.DeepEquals(tag.ToJsonObject(), response["vector_tag"]));
+            Assert.True(JsonNode.DeepEquals(states[0]!["vector"], results[0]!["vector"]));
+
+            JsonArray invalidStates = states.DeepClone().AsArray();
+            invalidStates[1]!["tag"]!["fields"] = new JsonArray("other");
+            HttpRequestException error = await Assert.ThrowsAsync<HttpRequestException>(() =>
+                client.DecideBatchAsync(invalidStates, new JsonObject { ["route"] = question.DeepClone() }));
+            Assert.Equal(HttpStatusCode.BadRequest, error.StatusCode);
+            Assert.Contains("outcome_request", error.Message);
+            error = await Assert.ThrowsAsync<HttpRequestException>(() =>
+                client.DecideBatchAsync(states, new JsonObject { ["route"] = question.DeepClone() }, epsilon: [2, 0]));
+            Assert.Equal(HttpStatusCode.BadRequest, error.StatusCode);
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+    [Fact]
     public void RefusesNonLoopbackBindings()
     {
         VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));

@@ -10,11 +10,15 @@ public static class VennServer
 {
     private const int MaxRequestBytes = 8_000_000;
 
-    /// <summary>Create an ASP.NET Core app exposing health and standard text decisions.</summary>
+    /// <summary>Create an ASP.NET Core app exposing health, text decisions and tagged outcome batches.</summary>
     /// <param name="api">The loaded Decisions API translator.</param>
     /// <param name="urls">Optional bind URLs; absent URLs default to loopback on port 8000.</param>
     /// <param name="args">Host arguments, including ASP.NET Core configuration arguments.</param>
     public static WebApplication CreateApp(VennDecisionsApi api, string? urls = null, string[]? args = null)
+        => CreateApp(api, urls, args, null);
+
+    /// <summary>Create an HTTP host with a registry of application-owned outcome stores.</summary>
+    public static WebApplication CreateApp(VennDecisionsApi api, string? urls, string[]? args, VennOutcomeApi? outcomeApi)
     {
         ArgumentNullException.ThrowIfNull(api);
         WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = args ?? [] });
@@ -89,6 +93,45 @@ public static class VennServer
             catch (VennDecisionApiException error)
             {
                 await WriteError(context, error.Code, error.Message, error.Status);
+            }
+        });
+        outcomeApi ??= new VennOutcomeApi();
+        app.MapPost("/decide-batch", async (HttpContext context) =>
+        {
+            if (!string.Equals(context.Request.ContentType?.Split(';')[0].Trim(), "application/json", StringComparison.OrdinalIgnoreCase))
+            {
+                await WriteError(context, "request_content_type", "Use application/json for tagged vectors", 415);
+                return;
+            }
+            JsonNode? body;
+            try
+            {
+                body = await JsonNode.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted);
+            }
+            catch (JsonException)
+            {
+                await WriteError(context, "request_json", "Invalid JSON", 400);
+                return;
+            }
+            catch (BadHttpRequestException error) when (error.StatusCode == StatusCodes.Status413PayloadTooLarge)
+            {
+                await WriteError(context, "request_size", "Request exceeds 8MB", 413);
+                return;
+            }
+            if (body is not JsonObject request)
+            {
+                await WriteError(context, "outcome_request", "Provide states and questions", 400);
+                return;
+            }
+            try
+            {
+                JsonObject result = outcomeApi.DecideBatch(request);
+                context.Response.ContentType = "application/json";
+                await context.Response.WriteAsync(result.ToJsonString(), context.RequestAborted);
+            }
+            catch (VennOutcomeApiException error)
+            {
+                await WriteError(context, error.Code, error.Message, 400);
             }
         });
         return app;

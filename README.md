@@ -37,9 +37,9 @@ Currently implemented:
 - An HTTP client for the Decisions and tagged-vector batch endpoints.
 - A Decisions API translator for standard text Choice, Score and Noul questions.
 
-This is not yet a complete port. The HTTP host currently exposes health and standard text
-Choice, Score and Noul decisions; additional provider-specific index adapters, HTTP media, extension/family routes, other CLI
-commands remain unimplemented. The stdio MCP bridge exposes one `decide` tool. History is
+This is not yet a complete port. The HTTP host exposes health, standard text decisions and
+tagged-vector outcome batches; additional provider-specific index adapters, HTTP media,
+extension/family routes and other CLI commands remain unimplemented. The stdio MCP bridge exposes one `decide` tool. History is
 in-memory only, and the optional Trasgo-shaped packet stores references rather than event
 payloads.
 The reader uses an ONNX export rather than upstream's PyTorch reader;
@@ -81,7 +81,9 @@ dotnet run -c Release --project src\Venn.Net.Server
 # Use --model-dir and --reader-dir instead of the environment variables when preferred.
 ```
 
-The host provides `GET /health` and `POST /api/alpha/decisions`. Requests are limited to
+The host provides `GET /health`, `POST /api/alpha/decisions` and `POST /decide-batch`.
+Outcome stores are registered by the embedding application, not through HTTP; the standalone
+CLI does not register any stores. Requests are limited to
 8 MB, cross-origin requests are rejected, and the host is loopback-only rather than an
 authorization boundary. Raw media and extension/family question types are not served.
 
@@ -122,9 +124,18 @@ JsonObject result = await client.DecideAsync("Route this ticket",
 ```
 
 The batch method accepts tagged vector states as JSON. Raw image-batch uploads are not
-implemented by this client. `VennDecisionsApi` is the in-process translation layer for
-text Choice, Score and Noul questions; the HTTP host and extension/family question types
-are still unimplemented.
+implemented by this client. To serve outcome batches, register application-owned adapters
+and pass the registry to an embedded `VennServer`:
+
+```csharp
+var outcomes = new VennOutcomeApi();
+string storeHandle = outcomes.RegisterStore(myOutcomeAdapter);
+var app = VennNet.Server.VennServer.CreateApp(decisionsApi, null, null, outcomes);
+```
+
+Use the returned handle as `store` in a `nearest_outcome` question. `VennDecisionsApi`
+translates text Choice, Score and Noul questions; extension and family question types
+are not yet served.
 
 ## Vector decisions
 
