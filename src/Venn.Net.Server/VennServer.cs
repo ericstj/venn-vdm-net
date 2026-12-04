@@ -9,6 +9,7 @@ namespace VennNet.Server;
 public static class VennServer
 {
     private const int MaxRequestBytes = 8_000_000;
+    private const int MaxImageBatchBytes = 64_000_000;
 
     /// <summary>Create an ASP.NET Core app exposing health, text decisions and tagged outcome batches.</summary>
     /// <param name="api">The loaded Decisions API translator.</param>
@@ -19,6 +20,11 @@ public static class VennServer
 
     /// <summary>Create an HTTP host with a registry of application-owned outcome stores.</summary>
     public static WebApplication CreateApp(VennDecisionsApi api, string? urls, string[]? args, VennOutcomeApi? outcomeApi)
+        => CreateApp(api, urls, args, outcomeApi, null);
+
+    /// <summary>Create an HTTP host with outcome stores and an optional RGB batch encoder.</summary>
+    public static WebApplication CreateApp(VennDecisionsApi api, string? urls, string[]? args, VennOutcomeApi? outcomeApi,
+        Func<ReadOnlyMemory<byte>, int, int, int, ImageRepresentation, float[][]>? encodeImages)
     {
         ArgumentNullException.ThrowIfNull(api);
         WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = args ?? [] });
@@ -39,11 +45,14 @@ public static class VennServer
                 await WriteError(context, "request_origin", "Cross-origin requests are not accepted", 403);
                 return;
             }
+            bool imageBatch = context.Request.Path == "/decide-batch" &&
+                string.Equals(context.Request.ContentType?.Split(';')[0].Trim(), "application/octet-stream", StringComparison.OrdinalIgnoreCase);
+            int limit = imageBatch ? MaxImageBatchBytes : MaxRequestBytes;
             IHttpMaxRequestBodySizeFeature? bodySize = context.Features.Get<IHttpMaxRequestBodySizeFeature>();
-            if (bodySize is { IsReadOnly: false }) bodySize.MaxRequestBodySize = MaxRequestBytes;
-            if (context.Request.ContentLength > MaxRequestBytes)
+            if (bodySize is { IsReadOnly: false }) bodySize.MaxRequestBodySize = limit;
+            if (context.Request.ContentLength > limit)
             {
-                await WriteError(context, "request_size", "Request exceeds 8MB", 413);
+                await WriteError(context, "request_size", imageBatch ? "Batch exceeds 64 MB" : "Request exceeds 8MB", 413);
                 return;
             }
             await next(context);
@@ -98,6 +107,11 @@ public static class VennServer
         outcomeApi ??= new VennOutcomeApi();
         app.MapPost("/decide-batch", async (HttpContext context) =>
         {
+            if (string.Equals(context.Request.ContentType?.Split(';')[0].Trim(), "application/octet-stream", StringComparison.OrdinalIgnoreCase))
+            {
+                await DecideImageBatch(context, outcomeApi, encodeImages);
+                return;
+            }
             if (!string.Equals(context.Request.ContentType?.Split(';')[0].Trim(), "application/json", StringComparison.OrdinalIgnoreCase))
             {
                 await WriteError(context, "request_content_type", "Use application/json for tagged vectors", 415);
@@ -135,6 +149,112 @@ public static class VennServer
             }
         });
         return app;
+    }
+
+    private static async Task DecideImageBatch(HttpContext context, VennOutcomeApi api,
+        Func<ReadOnlyMemory<byte>, int, int, int, ImageRepresentation, float[][]>? encodeImages)
+    {
+        if (context.Request.Headers["X-Venn-Experimental"].ToString() != "media")
+        {
+            await WriteError(context, "experimental_media", "Set X-Venn-Experimental: media to opt in", 400);
+            return;
+        }
+        JsonObject metadata;
+        try
+        {
+            metadata = JsonNode.Parse(context.Request.Headers["X-Venn-Batch"].ToString()) as JsonObject
+                ?? throw new JsonException();
+        }
+        catch (JsonException)
+        {
+            await WriteError(context, "outcome_request", "Invalid batch metadata", 400);
+            return;
+        }
+        if (metadata.ContainsKey("model") && (metadata["model"] is not JsonValue model ||
+            !model.TryGetValue(out string? modelName) || modelName != "venn-1"))
+        {
+            await WriteError(context, "decision_model", "Use venn-1", 400);
+            return;
+        }
+        if (metadata["shape"] is not JsonArray shape || shape.Count != 4 ||
+            !TryPositiveInteger(shape[0], out int count) || !TryPositiveInteger(shape[1], out int height) ||
+            !TryPositiveInteger(shape[2], out int width) || !TryPositiveInteger(shape[3], out int channels) ||
+            count > 128 || height < 3 || width < 3 || channels != 3 || (long)height * width > 4_000_000 ||
+            (long)height * width * count * 3 > MaxImageBatchBytes)
+        {
+            await WriteError(context, "outcome_request", "Invalid uint8 RGB batch shape", 400);
+            return;
+        }
+        string? representation = metadata.ContainsKey("representation") && metadata["representation"] is JsonValue json &&
+            json.TryGetValue(out string? value) ? value : metadata.ContainsKey("representation") ? null : "image-thirds-70";
+        ImageRepresentation imageRepresentation = representation switch
+        {
+            "image-70" => ImageRepresentation.Image70,
+            "image-280" => ImageRepresentation.Image280,
+            "image-thirds-70" => ImageRepresentation.Thirds70,
+            _ => (ImageRepresentation)(-1),
+        };
+        if ((int)imageRepresentation < 0)
+        {
+            await WriteError(context, "outcome_request", "Unknown image representation", 400);
+            return;
+        }
+        if (encodeImages is null)
+        {
+            await WriteError(context, "outcome_request", "No image reader is configured", 400);
+            return;
+        }
+        int length = checked(count * height * width * 3);
+        var bytes = new byte[length];
+        try
+        {
+            int offset = 0;
+            while (offset < bytes.Length)
+            {
+                int read = await context.Request.Body.ReadAsync(bytes.AsMemory(offset), context.RequestAborted);
+                if (read == 0) break;
+                offset += read;
+            }
+            if (offset != length || await context.Request.Body.ReadAsync(new byte[1], context.RequestAborted) != 0)
+            {
+                await WriteError(context, "outcome_request", "Body length must match the uint8 shape", 400);
+                return;
+            }
+        }
+        catch (BadHttpRequestException error) when (error.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        {
+            await WriteError(context, "request_size", "Batch exceeds 64 MB", 413);
+            return;
+        }
+        float[][] vectors = encodeImages(bytes, count, height, width, imageRepresentation);
+        if (vectors is null || vectors.Length != count || vectors.Any(vector => vector is null))
+            throw new InvalidDataException("The image encoder returned an invalid batch.");
+        VectorTag tag = EmbeddingGemmaImageReader.Tag(imageRepresentation);
+        var states = new JsonArray();
+        foreach (float[] vector in vectors)
+            states.Add(new JsonObject
+            {
+                ["vector"] = new JsonArray(vector.Select(item => (JsonNode?)JsonValue.Create(item)).ToArray()),
+                ["tag"] = tag.ToJsonObject(),
+            });
+        metadata["states"] = states;
+        try
+        {
+            JsonObject response = api.DecideBatch(metadata);
+            context.Response.ContentType = "application/json";
+            await context.Response.WriteAsync(response.ToJsonString(), context.RequestAborted);
+        }
+        catch (VennOutcomeApiException error)
+        {
+            await WriteError(context, error.Code, error.Message, 400);
+        }
+    }
+
+    private static bool TryPositiveInteger(JsonNode? node, out int value)
+    {
+        if (node is JsonValue json && json.TryGetValue(out value) && value > 0) return true;
+        value = 0;
+        return false;
     }
 
     private static void ValidateLoopbackUrls(string urls)

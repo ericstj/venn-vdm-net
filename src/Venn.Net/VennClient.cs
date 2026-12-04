@@ -63,6 +63,36 @@ public sealed class VennClient
         return SendAsync("/decide-batch", request, null, cancellationToken);
     }
 
+    /// <summary>Post contiguous uint8 RGB frames to the experimental outcome batch API.</summary>
+    public async Task<JsonObject> DecideImageBatchAsync(ReadOnlyMemory<byte> rgb, int count, int height, int width,
+        JsonObject questions, string representation = "image-thirds-70", IReadOnlyList<double>? epsilon = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(questions);
+        ArgumentException.ThrowIfNullOrWhiteSpace(representation);
+        long pixels = (long)height * width;
+        if (count is < 1 or > 128 || height < 3 || width < 3 || pixels > 4_000_000 ||
+            pixels * count * 3 > 64_000_000 || rgb.Length != pixels * count * 3)
+            throw new ArgumentException("Provide 1..128 RGB frames, at most 4M pixels per frame and 64MB per batch.", nameof(rgb));
+        var metadata = new JsonObject
+        {
+            ["model"] = "venn-1",
+            ["shape"] = new JsonArray(count, height, width, 3),
+            ["questions"] = questions.DeepClone(),
+            ["representation"] = representation,
+        };
+        if (epsilon is not null)
+            metadata["epsilon"] = new JsonArray(epsilon.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray());
+        using var request = new HttpRequestMessage(HttpMethod.Post, _endpoint + "/decide-batch")
+        {
+            Content = new ByteArrayContent(rgb.ToArray()),
+        };
+        request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+        request.Headers.Add("X-Venn-Experimental", "media");
+        request.Headers.Add("X-Venn-Batch", metadata.ToJsonString());
+        return await SendAsync(request, cancellationToken).ConfigureAwait(false);
+    }
+
     private async Task<JsonObject> SendAsync(string path, JsonObject body,
         IReadOnlyDictionary<string, string>? headers, CancellationToken cancellationToken)
     {
@@ -73,6 +103,11 @@ public sealed class VennClient
         if (headers is not null)
             foreach ((string name, string value) in headers) request.Headers.Add(name, value);
 
+        return await SendAsync(request, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<JsonObject> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
         using HttpResponseMessage response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
         string responseBody = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)

@@ -38,7 +38,7 @@ Currently implemented:
 - A Decisions API translator for standard text Choice, Score and Noul questions.
 
 This is not yet a complete port. The HTTP host exposes health, standard text decisions and
-tagged-vector outcome batches; additional provider-specific index adapters, HTTP media,
+outcome batches; additional provider-specific index adapters, other HTTP media,
 extension/family routes and other CLI commands remain unimplemented. The stdio MCP bridge exposes one `decide` tool. History is
 in-memory only, and the optional Trasgo-shaped packet stores references rather than event
 payloads.
@@ -83,9 +83,10 @@ dotnet run -c Release --project src\Venn.Net.Server
 
 The host provides `GET /health`, `POST /api/alpha/decisions` and `POST /decide-batch`.
 Outcome stores are registered by the embedding application, not through HTTP; the standalone
-CLI does not register any stores. Requests are limited to
-8 MB, cross-origin requests are rejected, and the host is loopback-only rather than an
-authorization boundary. Raw media and extension/family question types are not served.
+CLI does not register any stores or load an image reader. JSON requests are limited to
+8 MB; raw image batches are limited to 64 MB. Cross-origin requests are rejected, and
+the host is loopback-only rather than an authorization boundary. Other media and
+extension/family question types are not served.
 
 ## MCP tool bridge
 
@@ -123,9 +124,8 @@ JsonObject result = await client.DecideAsync("Route this ticket",
     });
 ```
 
-The batch method accepts tagged vector states as JSON. Raw image-batch uploads are not
-implemented by this client. To serve outcome batches, register application-owned adapters
-and pass the registry to an embedded `VennServer`:
+The batch method accepts tagged vector states as JSON. To serve outcome batches, register
+application-owned adapters and pass the registry to an embedded `VennServer`:
 
 ```csharp
 var outcomes = new VennOutcomeApi();
@@ -136,6 +136,11 @@ var app = VennNet.Server.VennServer.CreateApp(decisionsApi, null, null, outcomes
 Use the returned handle as `store` in a `nearest_outcome` question. `VennDecisionsApi`
 translates text Choice, Score and Noul questions; extension and family question types
 are not yet served.
+
+For raw RGB batches, load an image reader and pass `imageReader.EncodeFrames` as the
+fifth argument to `CreateApp`. `VennClient.DecideImageBatchAsync` sends the bytes and
+required experimental-media header; the store must use the matching image vector tag.
+The embedding application owns and disposes the reader.
 
 ## Vector decisions
 

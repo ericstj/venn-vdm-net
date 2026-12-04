@@ -142,6 +142,116 @@ public class VennServerTests
             await app.StopAsync();
         }
     }
+
+    [Fact]
+    public async Task AcceptsOptedInRawRgbOutcomeBatches()
+    {
+        VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));
+        var api = new VennDecisionsApi(model, (texts, _) => Task.FromResult(texts.Select(VectorFor).ToArray()));
+        VectorTag tag = EmbeddingGemmaImageReader.Tag(ImageRepresentation.Image70);
+        var store = new OutcomeStore(tag);
+        var first = new float[768]; first[0] = 1;
+        var second = new float[768]; second[1] = 1;
+        store.Add("a", "a", first, 3);
+        store.Add("b", "b", second, 2);
+        var outcomes = new VennOutcomeApi();
+        string handle = outcomes.RegisterStore(store);
+        int calls = 0;
+        float[][] Encode(ReadOnlyMemory<byte> rgb, int count, int height, int width, ImageRepresentation representation)
+        {
+            calls++;
+            Assert.Equal(2, count);
+            Assert.Equal(3, height);
+            Assert.Equal(3, width);
+            Assert.Equal(ImageRepresentation.Image70, representation);
+            Assert.Equal(1, rgb.Span[0]);
+            Assert.Equal(2, rgb.Span[27]);
+            return [first, second];
+        }
+        await using WebApplication app = VennServer.CreateApp(api, "http://127.0.0.1:0", null, outcomes, Encode);
+        await app.StartAsync();
+        try
+        {
+            string address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+            using var http = new HttpClient();
+            var client = new VennClient(http, address);
+            var questions = new JsonObject
+            {
+                ["q"] = new JsonObject { ["type"] = "nearest_outcome", ["store"] = handle, ["options"] = new JsonArray("a", "b") },
+            };
+            byte[] frames = new byte[54]; frames[0] = 1; frames[27] = 2;
+            JsonObject response = await client.DecideImageBatchAsync(frames, 2, 3, 3, questions, "image-70", [0, 0]);
+            Assert.Equal(2, response["results"]!.AsArray().Count);
+            Assert.True(JsonNode.DeepEquals(tag.ToJsonObject(), response["vector_tag"]));
+            Assert.Equal("a", response["results"]![0]!["answers"]!["q"]!["answer"]!.GetValue<string>());
+            Assert.Equal(1, calls);
+
+            async Task<(HttpStatusCode Status, string Body)> PostRaw(byte[] content, string? metadata, bool optedIn)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(address), "/decide-batch"))
+                {
+                    Content = new ByteArrayContent(content),
+                };
+                request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+                if (metadata is not null) request.Headers.Add("X-Venn-Batch", metadata);
+                if (optedIn) request.Headers.Add("X-Venn-Experimental", "media");
+                using HttpResponseMessage result = await http.SendAsync(request);
+                return (result.StatusCode, await result.Content.ReadAsStringAsync());
+            }
+            string header = new JsonObject { ["shape"] = new JsonArray(2, 3, 3, 3), ["questions"] = questions.DeepClone(), ["representation"] = "image-70" }.ToJsonString();
+            var missingOptIn = await PostRaw(frames, header, false);
+            Assert.Equal(HttpStatusCode.BadRequest, missingOptIn.Status);
+            Assert.Contains("experimental_media", missingOptIn.Body);
+            var shortBody = await PostRaw(frames[..^1], header, true);
+            Assert.Equal(HttpStatusCode.BadRequest, shortBody.Status);
+            Assert.Contains("outcome_request", shortBody.Body);
+            var longBody = await PostRaw([.. frames, 0], header, true);
+            Assert.Equal(HttpStatusCode.BadRequest, longBody.Status);
+            var badMetadata = await PostRaw(frames, "{}", true);
+            Assert.Equal(HttpStatusCode.BadRequest, badMetadata.Status);
+            Assert.Equal(1, calls);
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+    [SkippableFact]
+    public async Task AnswersRawImagesUsingOnnxReader()
+    {
+        string? path = Environment.GetEnvironmentVariable("VENN_READER_MODEL_DIR");
+        Skip.If(string.IsNullOrEmpty(path) || !File.Exists(Path.Combine(path, "onnx", "vision_encoder.onnx_data")),
+            "Set VENN_READER_MODEL_DIR to the ONNX model including vision weights.");
+        using var imageReader = EmbeddingGemmaImageReader.Load(path!);
+        byte[] image = Enumerable.Range(0, 27).Select(i => (byte)(i * 9)).ToArray();
+        float[] vector = imageReader.EncodeFrames(image, 1, 3, 3, ImageRepresentation.Image70)[0];
+        VectorTag tag = EmbeddingGemmaImageReader.Tag(ImageRepresentation.Image70);
+        var store = new OutcomeStore(tag);
+        store.Add("a", "image", vector, 1);
+        var outcomes = new VennOutcomeApi();
+        string handle = outcomes.RegisterStore(store);
+        VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));
+        var api = new VennDecisionsApi(model, (texts, _) => Task.FromResult(texts.Select(VectorFor).ToArray()));
+        await using WebApplication app = VennServer.CreateApp(api, "http://127.0.0.1:0", null, outcomes, imageReader.EncodeFrames);
+        await app.StartAsync();
+        try
+        {
+            string address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+            using var http = new HttpClient();
+            var client = new VennClient(http, address);
+            JsonObject response = await client.DecideImageBatchAsync(image, 1, 3, 3, new JsonObject
+            {
+                ["q"] = new JsonObject { ["type"] = "nearest_outcome", ["store"] = handle, ["options"] = new JsonArray("a") },
+            }, "image-70");
+            Assert.Equal("a", response["results"]![0]!["answers"]!["q"]!["answer"]!.GetValue<string>());
+            Assert.Equal("image", response["results"]![0]!["answers"]!["q"]!["options"]!["a"]!["evidence_ids"]![0]!.GetValue<string>());
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+
     [Fact]
     public void RefusesNonLoopbackBindings()
     {
