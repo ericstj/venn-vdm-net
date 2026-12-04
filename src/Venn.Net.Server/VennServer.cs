@@ -73,6 +73,26 @@ public static class VennServer
             reader_loaded = true,
             reader = "google/embeddinggemma-2",
         }));
+        app.MapPut("/families/{family}", async (HttpContext context, string family) =>
+        {
+            JsonObject? request = await ReadObject(context);
+            if (request is null) return;
+            try
+            {
+                JsonObject report = await VennFamilyRegistration.RegisterAsync(family, request, api, indexService, context.RequestAborted);
+                await context.Response.WriteAsJsonAsync(report, context.RequestAborted);
+            }
+            catch (VennDecisionApiException error) { await WriteError(context, error.Code, error.Message, error.Status); }
+        });
+        app.MapDelete("/families/{family}", async (HttpContext context, string family) =>
+        {
+            try
+            {
+                families.Delete(family);
+                await context.Response.WriteAsJsonAsync(new { deleted = true }, context.RequestAborted);
+            }
+            catch (VennDecisionApiException error) { await WriteError(context, error.Code, error.Message, error.Status); }
+        });
         app.MapPost("/api/alpha/decisions", async (HttpContext context) =>
         {
             if (!string.Equals(context.Request.ContentType?.Split(';')[0].Trim(), "application/json", StringComparison.OrdinalIgnoreCase))

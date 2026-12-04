@@ -11,6 +11,7 @@ internal sealed class VennIndexService(VennDecisionsApi api, VennFamilyService? 
 {
     private readonly ConcurrentDictionary<string, Index> _indexes = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Question> _questions = new(StringComparer.Ordinal);
+    private readonly object _familyGate = new();
 
     internal string RegisterIndex(JsonObject request)
     {
@@ -75,8 +76,23 @@ internal sealed class VennIndexService(VennDecisionsApi api, VennFamilyService? 
         definition["type"] = "IndexApply";
         definition.Remove("threshold");
         string handle = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Canonical(definition).ToJsonString())));
-        _questions[handle] = prepared with { Definition = definition };
+        lock (_familyGate)
+        {
+            if (families?.GetRegression(Text(request["family"])) is not null)
+                throw Error("family_unsupported", "Regression questions do not use option prewarming");
+            _questions[handle] = prepared with { Definition = definition };
+        }
         return handle;
+    }
+
+    internal void SaveFamily(RegressionFamily family)
+    {
+        lock (_familyGate)
+        {
+            if (_questions.Values.Any(question => question.Family == family.Name))
+                throw Error("family_questions", "Prepared option questions cannot use a regression family");
+            families!.Save(family);
+        }
     }
 
     internal Task<StreamRequest> PrepareStreamAsync(string handle, JsonObject request, CancellationToken cancellationToken)
@@ -173,7 +189,7 @@ internal sealed class VennIndexService(VennDecisionsApi api, VennFamilyService? 
             throw Error("question_type", "Streaming routes take index_apply questions");
     }
 
-    private static float[] Vector(JsonNode? node)
+    internal static float[] Vector(JsonNode? node)
     {
         if (node is JsonObject obj)
         {

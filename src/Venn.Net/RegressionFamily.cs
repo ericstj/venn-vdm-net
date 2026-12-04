@@ -38,6 +38,7 @@ public sealed class RegressionFamilyOptions
     public IReadOnlyList<string>? Texts { get; init; }
     /// <summary>The target's name, recorded in the report's source.</summary>
     public string Target { get; init; } = "target";
+    internal JsonObject? Source { get; init; }
     /// <summary>Training rows; give all three slices or none (default: a seeded 60/20/20 split by target).</summary>
     public IReadOnlyList<int>? Train { get; init; }
     /// <summary>Rows reported for alpha diagnostics only.</summary>
@@ -272,7 +273,7 @@ public sealed class RegressionFamily
             report["checksum"] = Checksum(head.Coef!, head.Intercept!.Value);
         }
         report["seconds"] = clock.Elapsed.TotalSeconds;
-        report["source"] = new JsonObject { ["kind"] = "examples", ["rows"] = n, ["target"] = options.Target };
+        report["source"] = options.Source?.DeepClone() ?? new JsonObject { ["kind"] = "examples", ["rows"] = n, ["target"] = options.Target };
         report["split_hashes"] = new JsonArray(parts.Select(part =>
             (JsonNode)new JsonArray(part.Select(i => (JsonNode)RowHash(values.AsSpan(i * p, p))!).ToArray())).ToArray());
 

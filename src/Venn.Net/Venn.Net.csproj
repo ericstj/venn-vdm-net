@@ -23,6 +23,7 @@
     <InternalsVisibleTo Include="Venn.Net.Tests" />
     <InternalsVisibleTo Include="Venn.Net.Faiss" />
     <InternalsVisibleTo Include="Venn.Net.LanceDB" />
+    <InternalsVisibleTo Include="Venn.Net.EmbeddingGemma" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />

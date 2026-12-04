@@ -13,6 +13,127 @@ namespace VennNetTests;
 
 public class VennServerTests
 {
+    [Fact]
+    public async Task RegistersReplacesAndDeletesRegressionFamilies()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "venn-family-" + Guid.NewGuid().ToString("N"));
+        string[] texts = Enumerable.Range(0, 20).Select(i => "example " + i).ToArray();
+        float[][] vectors = texts.Select(VectorFor).ToArray();
+        double[] targets = Enumerable.Range(0, texts.Length).Select(i => (double)i).ToArray();
+        VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));
+        var api = new VennDecisionsApi(model, (values, _) => Task.FromResult(values.Select(VectorFor).ToArray()));
+        try
+        {
+            await using WebApplication app = VennServer.CreateApp(api, "http://127.0.0.1:0", null, null, null, directory);
+            await app.StartAsync();
+            try
+            {
+                string address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+                using var http = new HttpClient { BaseAddress = new Uri(address) };
+                var client = new VennClient(http, address);
+                var examples = texts.Select((text, i) => new { state = text, amount = targets[i] }).ToArray();
+                using HttpResponseMessage registration = await http.PutAsJsonAsync("/families/numbers", new
+                {
+                    objective = "regress",
+                    target = "amount",
+                    examples,
+                    cv = new { folds = 2, repeats = 1 },
+                    alphas = new[] { 1.0 },
+                });
+                Assert.Equal(HttpStatusCode.OK, registration.StatusCode);
+                JsonObject report = (await registration.Content.ReadFromJsonAsync<JsonObject>())!;
+                Assert.Equal("examples", report["source"]!["kind"]!.GetValue<string>());
+                RegressionFamily expected = RegressionFamily.Fit("numbers", vectors, targets,
+                    new RegressionFamilyOptions { Target = "amount", Folds = 2, Repeats = 1, Alphas = [1] });
+                JsonObject question = new() { ["score"] = new JsonObject { ["type"] = "score", ["family"] = "numbers" } };
+                JsonObject answer = await client.DecideAsync(texts[0], question);
+                Assert.Equal(expected.Predict(vectors[0]).Score, answer["answers"]!["score"]!["score"]!.GetValue<double>(), 10);
+
+                using HttpResponseMessage indexResponse = await http.PostAsJsonAsync("/indexes", new
+                {
+                    vectors,
+                    ids = Enumerable.Range(0, texts.Length).ToArray(),
+                    outcomes = targets.Select(value => value * 2).ToArray(),
+                });
+                string index = (await indexResponse.Content.ReadFromJsonAsync<JsonObject>())!["index_ref"]!.GetValue<string>();
+                using HttpResponseMessage replacement = await http.PutAsJsonAsync("/families/numbers", new
+                {
+                    objective = "regress",
+                    from_store = index,
+                    cv = new { folds = 2, repeats = 1 },
+                    alphas = new[] { 1.0 },
+                });
+                Assert.Equal(HttpStatusCode.OK, replacement.StatusCode);
+                report = (await replacement.Content.ReadFromJsonAsync<JsonObject>())!;
+                Assert.Equal("index", report["source"]!["kind"]!.GetValue<string>());
+                Assert.Equal(index, report["source"]!["handle"]!.GetValue<string>());
+                RegressionFamily replacementFamily = RegressionFamily.Load(Directory.GetFiles(directory, "*.json").Single());
+                Assert.Equal(replacementFamily.Predict(vectors[0]).Score,
+                    new VennFamilyService(directory).GetRegression("numbers")!.Predict(vectors[0]).Score, 10);
+                answer = await client.DecideAsync(texts[0], question);
+                Assert.Equal(replacementFamily.Predict(vectors[0]).Score, answer["answers"]!["score"]!["score"]!.GetValue<double>(), 10);
+                Assert.NotEqual(expected.Predict(vectors[0]).Score, replacementFamily.Predict(vectors[0]).Score);
+
+                using HttpResponseMessage deleted = await http.DeleteAsync("/families/numbers");
+                Assert.Equal(HttpStatusCode.OK, deleted.StatusCode);
+                Assert.Empty(Directory.GetFiles(directory));
+                using HttpResponseMessage missing = await http.DeleteAsync("/families/numbers");
+                Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+                using HttpResponseMessage invalid = await http.PutAsJsonAsync("/families/bad", new
+                {
+                    objective = "regress",
+                    target = "amount",
+                    examples = examples[..9],
+                });
+                Assert.Equal(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
+                using HttpResponseMessage textRegistration = await http.PutAsJsonAsync("/families/textual", new
+                {
+                    objective = "regress",
+                    target = "amount",
+                    examples,
+                    inputs = new[] { "log_chars" },
+                    cv = new { folds = 2, repeats = 1 },
+                    alphas = new[] { 1.0 },
+                });
+                Assert.Equal(HttpStatusCode.OK, textRegistration.StatusCode);
+                RegressionFamily textual = RegressionFamily.Load(Directory.GetFiles(directory, "*.json").Single());
+                answer = await client.DecideAsync(texts[0], new JsonObject
+                {
+                    ["score"] = new JsonObject { ["type"] = "score", ["family"] = "textual" },
+                });
+                Assert.Equal(textual.Predict(vectors[0], texts[0]).Score, answer["answers"]!["score"]!["score"]!.GetValue<double>(), 10);
+                using HttpResponseMessage prewarm = await http.PostAsJsonAsync("/questions/reserved", new
+                {
+                    type = "index_apply",
+                    family = "reserved",
+                    instructions = "question",
+                    options = new[] { "yes", "no" },
+                });
+                Assert.Equal(HttpStatusCode.OK, prewarm.StatusCode);
+                using HttpResponseMessage conflict = await http.PutAsJsonAsync("/families/reserved", new
+                {
+                    objective = "regress",
+                    target = "amount",
+                    examples,
+                    cv = new { folds = 2, repeats = 1 },
+                    alphas = new[] { 1.0 },
+                });
+                Assert.Equal(HttpStatusCode.UnprocessableEntity, conflict.StatusCode);
+                Assert.Contains("family_questions", await conflict.Content.ReadAsStringAsync());
+                using HttpResponseMessage invalidPrompt = await http.PutAsJsonAsync("/families/bad", new
+                {
+                    objective = "regress",
+                    target = "amount",
+                    examples,
+                    prompt = "1",
+                });
+                Assert.Contains("embed_prompt", await invalidPrompt.Content.ReadAsStringAsync());
+            }
+            finally { await app.StopAsync(); }
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+    }
+
     [SkippableFact]
     public async Task UsesConfiguredReaderForRegressionFamilyPrompt()
     {
@@ -83,6 +204,26 @@ public class VennServerTests
                 HttpRequestException vector = await Assert.ThrowsAsync<HttpRequestException>(() => client.DecideAsync(
                     new JsonObject { ["vector"] = new JsonArray(VectorFor("first").Select(value => (JsonNode?)JsonValue.Create(value)).ToArray()) }, questions));
                 Assert.Contains("family_state", vector.Message);
+                string[] examples = Enumerable.Range(0, 20).Select(i => "sample " + i).ToArray();
+                using HttpResponseMessage registration = await http.PutAsJsonAsync(new Uri(new Uri(address), "/families/similarity"), new
+                {
+                    objective = "regress",
+                    target = "value",
+                    prompt = "SentenceSimilarity",
+                    examples = examples.Select((text, i) => new { state = text, value = i }).ToArray(),
+                    cv = new { folds = 2, repeats = 1 },
+                    alphas = new[] { 1.0 },
+                });
+                Assert.Equal(HttpStatusCode.OK, registration.StatusCode);
+                JsonObject trained = await client.DecideAsync(examples[0], new JsonObject
+                {
+                    ["score"] = new JsonObject { ["type"] = "score", ["family"] = "similarity" },
+                });
+                RegressionFamily expectedFamily = RegressionFamily.Fit("similarity", examples.Select(text => VectorFor("similarity: " + text)).ToArray(),
+                    Enumerable.Range(0, examples.Length).Select(i => (double)i).ToArray(),
+                    new RegressionFamilyOptions { Target = "value", Prompt = "SentenceSimilarity", Folds = 2, Repeats = 1, Alphas = [1] });
+                Assert.Equal(expectedFamily.Predict(VectorFor("similarity: " + examples[0])).Score,
+                    trained["answers"]!["score"]!["score"]!.GetValue<double>(), 10);
             }
             finally { await app.StopAsync(); }
         }

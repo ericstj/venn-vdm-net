@@ -62,6 +62,11 @@ public sealed class VennDecisionsApi
     internal Task<float[][]> EmbedAsync(IReadOnlyList<string> texts, CancellationToken cancellationToken)
         => _embed(texts, cancellationToken);
 
+    internal Task<float[][]> EmbedAsync(IReadOnlyList<string> texts, EmbeddingPrompt prompt, CancellationToken cancellationToken)
+        => prompt == EmbeddingPrompt.Classification ? _embed(texts, cancellationToken) :
+            _embedWithPrompt is null ? throw Error("family_state", "This family needs a non-default text embedding prompt", 422) :
+            _embedWithPrompt(texts, prompt, cancellationToken);
+
     /// <summary>Translate and answer a standard text Decisions API request.</summary>
     public Task<JsonObject> DecideAsync(JsonObject request, bool returnVector = false,
         CancellationToken cancellationToken = default)
