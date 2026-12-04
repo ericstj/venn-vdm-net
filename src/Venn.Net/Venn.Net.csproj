@@ -21,6 +21,7 @@
   <ItemGroup>
     <PackageReference Include="System.Numerics.Tensors" />
     <InternalsVisibleTo Include="Venn.Net.Tests" />
+    <InternalsVisibleTo Include="Venn.Net.Faiss" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />

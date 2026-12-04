@@ -23,6 +23,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Venn.Net.Quickstart", "exam
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Venn.Net.Server", "src\Venn.Net.Server\Venn.Net.Server.csproj", "{57ADFBAE-8E6D-491A-A46C-C0E57A3D1DC4}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Venn.Net.Faiss", "src\Venn.Net.Faiss\Venn.Net.Faiss.csproj", "{9A648918-E2D2-42CB-9031-577C6106CC65}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -105,6 +107,18 @@ Global
 		{57ADFBAE-8E6D-491A-A46C-C0E57A3D1DC4}.Release|x64.Build.0 = Release|Any CPU
 		{57ADFBAE-8E6D-491A-A46C-C0E57A3D1DC4}.Release|x86.ActiveCfg = Release|Any CPU
 		{57ADFBAE-8E6D-491A-A46C-C0E57A3D1DC4}.Release|x86.Build.0 = Release|Any CPU
+		{9A648918-E2D2-42CB-9031-577C6106CC65}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9A648918-E2D2-42CB-9031-577C6106CC65}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9A648918-E2D2-42CB-9031-577C6106CC65}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{9A648918-E2D2-42CB-9031-577C6106CC65}.Debug|x64.Build.0 = Debug|Any CPU
+		{9A648918-E2D2-42CB-9031-577C6106CC65}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{9A648918-E2D2-42CB-9031-577C6106CC65}.Debug|x86.Build.0 = Debug|Any CPU
+		{9A648918-E2D2-42CB-9031-577C6106CC65}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9A648918-E2D2-42CB-9031-577C6106CC65}.Release|Any CPU.Build.0 = Release|Any CPU
+		{9A648918-E2D2-42CB-9031-577C6106CC65}.Release|x64.ActiveCfg = Release|Any CPU
+		{9A648918-E2D2-42CB-9031-577C6106CC65}.Release|x64.Build.0 = Release|Any CPU
+		{9A648918-E2D2-42CB-9031-577C6106CC65}.Release|x86.ActiveCfg = Release|Any CPU
+		{9A648918-E2D2-42CB-9031-577C6106CC65}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

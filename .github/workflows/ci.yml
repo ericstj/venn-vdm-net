@@ -14,8 +14,10 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
+      - run: sudo apt-get update && sudo apt-get install -y libopenblas0 libgomp1
       - run: dotnet restore Venn.Net.sln
       - run: dotnet build Venn.Net.sln -c Release --no-restore
       - run: dotnet test Venn.Net.sln -c Release --no-build
       - run: dotnet pack src/Venn.Net/Venn.Net.csproj -c Release --no-build -o artifacts
       - run: dotnet pack src/Venn.Net.EmbeddingGemma/Venn.Net.EmbeddingGemma.csproj -c Release --no-build -o artifacts
+      - run: dotnet pack src/Venn.Net.Faiss/Venn.Net.Faiss.csproj -c Release --no-build -o artifacts
