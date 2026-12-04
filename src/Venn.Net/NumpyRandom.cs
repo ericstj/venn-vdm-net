@@ -2,7 +2,7 @@ namespace VennNet;
 
 /// <summary>
 /// NumPy's <c>np.random.default_rng(seed)</c>: a PCG64 generator seeded through <c>SeedSequence</c>, with the
-/// <c>random</c> and <c>permutation</c> draws upstream uses, so seeded splits match upstream exactly.
+/// <c>random</c>, <c>integers</c>, <c>choice</c> and <c>permutation</c> draws used for seeded splits.
 /// </summary>
 internal sealed class NumpyRandom
 {
@@ -55,6 +55,65 @@ internal sealed class NumpyRandom
         var values = new double[count];
         for (int i = 0; i < values.Length; i++) values[i] = NextDouble();
         return values;
+    }
+
+    /// <summary><c>rng.integers(max)</c> for a positive 32-bit upper bound.</summary>
+    public int NextInt32(int max)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(max);
+        if (max == 1) return 0;
+        uint range = (uint)max;
+        ulong product = (ulong)NextUInt32() * range;
+        uint low = (uint)product;
+        if (low < range)
+        {
+            uint threshold = unchecked(0u - range) % range;
+            while (low < threshold)
+            {
+                product = (ulong)NextUInt32() * range;
+                low = (uint)product;
+            }
+        }
+        return (int)(product >> 32);
+    }
+
+    /// <summary><c>rng.choice(population, count, replace=False)</c> with the default shuffle.</summary>
+    public int[] Choice(int population, int count)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(population);
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        if (count > population) throw new ArgumentOutOfRangeException(nameof(count));
+
+        if (population > 10000 && count > population / 50)
+        {
+            int[] values = Enumerable.Range(0, population).ToArray();
+            for (int i = population - 1; i >= Math.Max(population - count, 1); i--)
+            {
+                int j = NextInt32(i + 1);
+                (values[i], values[j]) = (values[j], values[i]);
+            }
+            return values[(population - count)..];
+        }
+
+        var result = new int[count];
+        var selected = new HashSet<int>();
+        for (int i = 0; i < count; i++)
+        {
+            int j = population - count + i;
+            int value = NextInt32(j + 1);
+            if (!selected.Add(value))
+            {
+                value = j;
+                selected.Add(value);
+            }
+            result[i] = value;
+        }
+        for (int i = count - 1; i > 0; i--)
+        {
+            int j = NextInt32(i + 1);
+            (result[i], result[j]) = (result[j], result[i]);
+        }
+        return result;
     }
 
     /// <summary><c>rng.permutation(count)</c>.</summary>
