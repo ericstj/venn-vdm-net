@@ -135,7 +135,7 @@ public sealed class PgVectorOutcomeAdapter : IOutcomeAdapter
         _ => throw new ArgumentException("Filters must contain finite scalar values.", nameof(value)),
     };
 
-    private static string QuoteIdentifier(string value, string parameterName)
+    internal static string QuoteIdentifier(string value, string parameterName)
     {
         if (string.IsNullOrEmpty(value) || !(value[0] == '_' || IsAsciiLetter(value[0])) ||
             value.Skip(1).Any(character => character != '_' && !IsAsciiLetter(character) && !char.IsAsciiDigit(character)))

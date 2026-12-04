@@ -14,6 +14,43 @@ public class PgVectorOutcomeAdapterTests
     private static readonly VectorTag Tag = new("experimental:test", new string('a', 40), "test", 2);
 
     [SkippableFact]
+    public void StreamsLivePinnedVectorsInIdOrderAndReleasesReader()
+    {
+        string? connectionString = Environment.GetEnvironmentVariable("VENN_PGVECTOR_CONNECTION_STRING");
+        Skip.If(string.IsNullOrEmpty(connectionString), "Set VENN_PGVECTOR_CONNECTION_STRING to a PostgreSQL database with pgvector installed.");
+        using var connection = new NpgsqlConnection(connectionString);
+        connection.Open();
+        using (var setup = connection.CreateCommand())
+        {
+            setup.CommandText = """
+                CREATE TEMP TABLE venn_test_vectors (id text, embedding vector, outcome text);
+                INSERT INTO venn_test_vectors VALUES
+                    ('c', array_fill(3::real, ARRAY[768])::vector, 'third'),
+                    ('a', array_fill(1::real, ARRAY[768])::vector, 'first'),
+                    ('b', array_fill(2::real, ARRAY[768])::vector, null);
+                CREATE TEMP TABLE venn_test_bad_vectors (id text, embedding vector);
+                INSERT INTO venn_test_bad_vectors VALUES ('bad', '[1,0]');
+                """;
+            setup.ExecuteNonQuery();
+        }
+        var adapter = new PgVectorAdapter(connection, "venn_test_vectors", outcomeColumn: "outcome");
+        VectorBatch[] batches = adapter.Batches(2).ToArray();
+        Assert.Equal(new[] { 2, 1 }, batches.Select(batch => batch.Ids.Count));
+        Assert.Equal(new[] { "a", "b", "c" }, batches.SelectMany(batch => batch.Ids));
+        Assert.Equal(new object?[] { "first", null, "third" }, batches.SelectMany(batch => batch.Outcomes));
+        Assert.Same(VectorTag.Text, batches[0].Tag);
+        Assert.Equal(768, batches[0].Vectors[0].Length);
+        Assert.All(batches[0].Vectors[0], value => Assert.Equal(1, value));
+        Assert.Throws<InvalidDataException>(() => new PgVectorAdapter(connection, "venn_test_bad_vectors").Batches().ToArray());
+        Assert.Throws<ArgumentOutOfRangeException>(() => adapter.Batches(0));
+        Assert.Throws<ArgumentException>(() => new PgVectorAdapter(connection, "x; DROP TABLE x"));
+        using (IEnumerator<VectorBatch> iterator = adapter.Batches(1).GetEnumerator()) Assert.True(iterator.MoveNext());
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT 1";
+        Assert.Equal(1, command.ExecuteScalar());
+    }
+
+    [SkippableFact]
     public void SearchesLivePgVectorAndAnswersUsingFilteredEvidence()
     {
         string? connectionString = Environment.GetEnvironmentVariable("VENN_PGVECTOR_CONNECTION_STRING");

@@ -11,6 +11,7 @@ Currently implemented:
   with vector tags, filtering and epsilon-greedy actions.
 - Single and batched nearest-outcome decisions over application-owned `IOutcomeAdapter` implementations.
 - A PostgreSQL/pgvector outcome adapter using a caller-owned `DbConnection` and parameterized filters.
+- A pgvector batch reader for pinned text vectors in ID order.
 - A Qdrant outcome adapter using a caller-owned `HttpClient`, with prefiltered indexed or exact search.
 - Text-only EmbeddingGemma 2 inference through ONNX Runtime, implementing
   `IEmbeddingGenerator<string, Embedding<float>>` in the separate `Venn.Net.EmbeddingGemma` project.
@@ -370,6 +371,11 @@ collection's unnamed Euclidean vector and `option`/`outcome` payload fields. Qdr
 uses its index by default; `exact: true` requests exhaustive search. Approximate search
 can change the evidence and decision. Neither Qdrant nor pgvector supports the separate
 `exactMatch` float16-key override.
+
+`PgVectorAdapter.Batches()` streams pinned 768-dimensional text vectors and optional
+outcomes from a caller-owned, open database connection. The application must ensure the
+stored vectors were produced with the pinned reader and classification protocol; a
+matching dimension alone does not establish compatibility.
 
 With at least 320 cases across the selected options, compile a bilinear head using
 behavior cloning or advantage-weighted regression (AWR):
