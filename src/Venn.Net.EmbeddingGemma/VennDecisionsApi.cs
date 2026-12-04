@@ -134,8 +134,6 @@ public sealed class VennDecisionsApi
                     regressions.Add(name, family);
                     continue;
                 }
-                if (type != "index_apply" && families?.GetChoice(ReadString(question["family"]), _model) is not null)
-                    throw Error("family_unsupported", "Choice family Decisions inference is not yet available", 422);
             }
             if (type is "set_membership" or "population_shift" or "nearest_reference" or "index_apply")
             {
@@ -145,7 +143,7 @@ public sealed class VennDecisionsApi
                 continue;
             }
             if (stateVectors is not null || stateTextIndices is not null) throw Error("unsupported_input", "Standard questions answer one state");
-            mapped.Add(name, ParseQuestion(name, question, texts, Calibrations is not null));
+            mapped.Add(name, ParseQuestion(name, question, texts, Calibrations is not null || families is not null));
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -233,8 +231,12 @@ public sealed class VennDecisionsApi
             }
 
             VennOption[] options = question.Criteria.Select((criterion, index) =>
-                new VennOption($"option-{index}", vectors[criterion.TextIndex])).ToArray();
-            PreparedQuestion prepared = _model.Prepare(vectors[question.InstructionsIndex], options);
+                new VennOption(question.Family is null ? $"option-{index}" : criterion.Label, vectors[criterion.TextIndex])).ToArray();
+            if (options.Any(option => option.Label == "none"))
+                throw Error("option_labels", "Option labels must be distinct and cannot be none", 422);
+            float[] instructions = vectors[question.InstructionsIndex];
+            PreparedQuestion prepared = _model.Prepare(instructions, options);
+            VennFamilyService.ChoiceFamily? familyChoice = families?.GetChoice(question.Family, _model);
             double? temperature = question.Family is not null && Calibrations is not null
                 ? Calibrations.GetTemperature(question.Family, question.Kind switch
                 {
@@ -242,7 +244,32 @@ public sealed class VennDecisionsApi
                     "score" => "Score",
                     _ => "Noul",
                 }, prepared.CalibrationTemperature) : null;
-            answers[question.Name] = Answer(question, prepared, stateVector!, temperature);
+            DecisionResult decision;
+            if (familyChoice is not null)
+            {
+                Func<float[][], double?, DecisionResult[]> bound = familyChoice.Bind(instructions, options);
+                if (familyChoice.UsesFallback(options.Length))
+                {
+                    temperature = question.Family is not null && Calibrations is not null
+                        ? Calibrations.GetTemperature(question.Family, "Choice", prepared.CalibrationTemperature) : null;
+                    decision = prepared.Choice(stateVector!, temperature: temperature);
+                }
+                else
+                {
+                    if (familyChoice.Fields) throw Error("family_state", "This family requires multi-field states", 422);
+                    decision = bound([stateVector!], null)[0];
+                }
+            }
+            else
+            {
+                decision = question.Kind switch
+                {
+                    "choice" => prepared.Choice(stateVector!, temperature: temperature),
+                    "score" => prepared.Score(stateVector!, temperature: temperature).Decision,
+                    _ => prepared.Noul(stateVector!, temperature: temperature),
+                };
+            }
+            answers[question.Name] = Answer(question, decision);
         }
 
         JsonNode? returnedVector = !returnVector ? null : stateVectors is null ? FloatArray(stateVector!) :
@@ -409,16 +436,11 @@ public sealed class VennDecisionsApi
             question["criteria"]?.DeepClone(), family);
     }
 
-    private static JsonObject Answer(MappedQuestion question, PreparedQuestion prepared, float[] state, double? temperature)
+    private static JsonObject Answer(MappedQuestion question, DecisionResult decision)
     {
-        DecisionResult decision = question.Kind switch
-        {
-            "choice" => prepared.Choice(state, temperature: temperature),
-            "score" => prepared.Score(state, temperature: temperature).Decision,
-            _ => prepared.Noul(state, temperature: temperature),
-        };
         var probabilities = new double[question.Criteria.Length];
-        for (int i = 0; i < probabilities.Length; i++) probabilities[i] = decision.Probabilities[$"option-{i}"];
+        for (int i = 0; i < probabilities.Length; i++)
+            probabilities[i] = decision.Probabilities[question.Family is null ? $"option-{i}" : question.Criteria[i].Label];
         double noneProbability = decision.Probabilities["none"];
         if (question.HasNull) probabilities = [.. probabilities, noneProbability];
         double mass = probabilities.Sum();
@@ -442,7 +464,7 @@ public sealed class VennDecisionsApi
         {
             double score = 0;
             for (int i = 0; i < probabilities.Length; i++) score += probabilities[i] * i;
-            metadata["experimental"] = true;
+            metadata["experimental"] = question.Family is null;
             var result = new JsonObject
             {
                 ["type"] = "score",

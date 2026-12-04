@@ -13,6 +13,66 @@ namespace VennNetTests;
 
 public class VennServerTests
 {
+    [Fact]
+    public async Task AnswersScoreAndNoulWithChoiceFamilies()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "venn-family-" + Guid.NewGuid().ToString("N"));
+        VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));
+        VennOption[] scoreOptions = Enumerable.Range(0, 3).Select(i => new VennOption(i.ToString(), VectorFor("score " + i))).ToArray();
+        VennOption[] noulOptions = [new("false", VectorFor("no")), new("true", VectorFor("yes"))];
+        static LinearChoiceFamily Train(string name, VennOption[] options)
+        {
+            float[][] states = Enumerable.Range(0, 12).Select(i => VectorFor("training " + i)).ToArray();
+            int[] targets = Enumerable.Range(0, states.Length).Select(i => i % options.Length).ToArray();
+            return new LinearChoiceFamily(name, LinearChoiceHead.Fit(states, targets, options), VectorFor("question"));
+        }
+        LinearChoiceFamily scoreFamily = Train("levels", scoreOptions);
+        LinearChoiceFamily noulFamily = Train("boolean", noulOptions);
+        scoreFamily.Save(directory);
+        noulFamily.Save(directory);
+        try
+        {
+            var api = new VennDecisionsApi(model, (texts, _) => Task.FromResult(texts.Select(VectorFor).ToArray()));
+            await using WebApplication app = VennServer.CreateApp(api, "http://127.0.0.1:0", null, null, null, directory);
+            await app.StartAsync();
+            try
+            {
+                string address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+                using var http = new HttpClient();
+                var client = new VennClient(http, address);
+                JsonObject questions = new()
+                {
+                    ["score"] = new JsonObject
+                    {
+                        ["type"] = "score",
+                        ["family"] = "levels",
+                        ["instructions"] = "question",
+                        ["criteria"] = new JsonArray("score 0", "score 1", "score 2"),
+                    },
+                    ["noul"] = new JsonObject
+                    {
+                        ["type"] = "noul",
+                        ["family"] = "boolean",
+                        ["instructions"] = "question",
+                        ["criteria"] = new JsonObject { ["false"] = "no", ["true"] = "yes" },
+                    },
+                };
+                JsonObject result = await client.DecideAsync("test", questions);
+                DecisionResult score = scoreFamily.Decide(VectorFor("test"));
+                double expected = score.Probabilities["1"] + 2 * score.Probabilities["2"];
+                Assert.Equal(expected, result["answers"]!["score"]!["score"]!.GetValue<double>(), 10);
+                Assert.False(result["answers"]!["score"]!["venn"]!["experimental"]!.GetValue<bool>());
+                DecisionResult noul = noulFamily.Decide(VectorFor("test"));
+                Assert.Equal(noul.Probabilities["true"], result["answers"]!["noul"]!["noul"]!.GetValue<double>(), 10);
+                questions["score"]!["criteria"]![0] = "different";
+                HttpRequestException mismatch = await Assert.ThrowsAsync<HttpRequestException>(() => client.DecideAsync("test", questions));
+                Assert.Contains("family_options", mismatch.Message);
+            }
+            finally { await app.StopAsync(); }
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Theory]
     [InlineData("linear")]
     [InlineData("lowrank")]
@@ -50,7 +110,9 @@ public class VennServerTests
                 name = residual.Name;
                 options = residual.Options;
             }
-            var api = new VennDecisionsApi(model, (texts, _) => Task.FromResult(texts.Select(VectorFor).ToArray()));
+            var optionVectors = options.ToDictionary(option => "criterion:" + option.Label, option => option.Vector, StringComparer.Ordinal);
+            var api = new VennDecisionsApi(model, (texts, _) => Task.FromResult(texts.Select(text =>
+                optionVectors.TryGetValue(text, out float[]? vector) ? vector : VectorFor(text)).ToArray()));
             await using WebApplication app = VennServer.CreateApp(api, "http://127.0.0.1:0", null, null, null, directory);
             await app.StartAsync();
             try
@@ -63,6 +125,16 @@ public class VennServerTests
                 float[] instructions = VectorFor("new instructions");
                 string[] labels = options.Select(option => option.Label).Reverse().ToArray();
                 var selected = options.Reverse().Select(option => new { label = option.Label, vector = option.Vector }).ToArray();
+                var criteria = new JsonObject();
+                foreach (string label in labels) criteria[label] = "criterion:" + label;
+                var client = new VennClient(http, address);
+                var choiceQuestion = new JsonObject
+                {
+                    ["type"] = "choice",
+                    ["family"] = name,
+                    ["instructions"] = "new instructions",
+                    ["criteria"] = criteria,
+                };
                 using HttpResponseMessage prewarm = await http.PostAsJsonAsync("/questions/family", new
                 {
                     type = "index_apply",
@@ -88,6 +160,9 @@ public class VennServerTests
                     JsonNode fallbackRow = JsonNode.Parse((await fieldsFallback.Content.ReadAsStringAsync()).Trim())!["rows"]![0]!;
                     DecisionResult fallbackExpected = model.Prepare(instructions, options.Reverse().Take(2).ToArray()).Choice(states[0]);
                     Assert.Equal(fallbackExpected.Probabilities[labels[0]], fallbackRow["probabilities"]![labels[0]]!.GetValue<double>(), 8);
+                    HttpRequestException invalidFields = await Assert.ThrowsAsync<HttpRequestException>(() => client.DecideAsync("first",
+                        new JsonObject { ["choice"] = choiceQuestion.DeepClone() }));
+                    Assert.Contains("family_state", invalidFields.Message);
                     return;
                 }
                 Assert.Equal(HttpStatusCode.OK, streamed.StatusCode);
@@ -96,6 +171,14 @@ public class VennServerTests
                 Assert.Equal(expected.Answer, first["rows"]![0]!["answer"]!.GetValue<string>());
                 foreach ((string label, double probability) in expected.Probabilities)
                     Assert.Equal(probability, first["rows"]![0]!["probabilities"]![label]!.GetValue<double>(), 8);
+                JsonObject choice = await client.DecideAsync("first", new JsonObject { ["choice"] = choiceQuestion.DeepClone() });
+                double mass = 1 - expected.Probabilities["none"];
+                foreach (string label in labels)
+                    Assert.Equal(expected.Probabilities[label] / mass, choice["answers"]!["choice"]!["probabilities"]![label]!.GetValue<double>(), 8);
+                Assert.Equal(expected.Probabilities["none"], choice["answers"]!["choice"]!["venn"]!["none_probability"]!.GetValue<double>(), 8);
+                choiceQuestion["criteria"]!["decline"] = null;
+                choice = await client.DecideAsync("first", new JsonObject { ["choice"] = choiceQuestion.DeepClone() });
+                Assert.Equal(expected.Probabilities["none"], choice["answers"]!["choice"]!["probabilities"]!["decline"]!.GetValue<double>(), 8);
                 using HttpResponseMessage inline = await http.PostAsJsonAsync("/api/alpha/decisions", new
                 {
                     model = "venn-1",
