@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using VennNet;
 using Xunit;
@@ -10,6 +11,51 @@ namespace VennNetTests;
 public class QdrantOutcomeAdapterTests
 {
     private static readonly VectorTag Tag = new("experimental:test", new string('a', 40), "test", 2);
+
+    [SkippableFact]
+    public async Task ScrollsLiveNamedTextVectorsInBatches()
+    {
+        string? endpoint = Environment.GetEnvironmentVariable("VENN_QDRANT_ENDPOINT");
+        Skip.If(string.IsNullOrEmpty(endpoint), "Set VENN_QDRANT_ENDPOINT to a Qdrant server to run this test.");
+        using var http = new HttpClient { BaseAddress = new Uri(endpoint!.TrimEnd('/') + "/") };
+        string collection = "venn_test_" + Guid.NewGuid().ToString("N");
+        using (HttpResponseMessage create = await http.PutAsJsonAsync($"collections/{collection}",
+            new { vectors = new { text = new { size = 768, distance = "Cosine" } } })) create.EnsureSuccessStatusCode();
+        try
+        {
+            using (HttpResponseMessage insert = await http.PutAsJsonAsync($"collections/{collection}/points?wait=true", new
+            {
+                points = Enumerable.Range(1, 3).Select(id => new
+                {
+                    id,
+                    vector = new { text = Enumerable.Repeat(1f, 768).ToArray() },
+                    payload = new { outcome = id },
+                }).ToArray(),
+            })) insert.EnsureSuccessStatusCode();
+            var adapter = new QdrantAdapter(http, endpoint, collection, vectorName: "text", outcomeKey: "outcome");
+            VectorBatch[] batches = adapter.Batches(2).ToArray();
+            Assert.Equal(new[] { 2, 1 }, batches.Select(batch => batch.Ids.Count));
+            Assert.Equal(new[] { "1", "2", "3" }, batches.SelectMany(batch => batch.Ids));
+            Assert.Equal(new[] { 1, 2, 3 }, batches.SelectMany(batch => batch.Outcomes).Select(value => Assert.IsType<JsonElement>(value).GetInt32()));
+            Assert.Same(VectorTag.Text, batches[0].Tag);
+            Assert.Equal(768, batches[0].Vectors[0].Length);
+            Assert.Throws<InvalidDataException>(() => new QdrantAdapter(http, endpoint, collection).Batches().ToArray());
+        }
+        finally
+        {
+            using HttpResponseMessage delete = await http.DeleteAsync($"collections/{collection}");
+            delete.EnsureSuccessStatusCode();
+        }
+    }
+
+    [Fact]
+    public void ScrollReaderRejectsNonAdvancingCursors()
+    {
+        using var http = new HttpClient(new StubHandler(_ => Json("""{"result":{"points":[],"next_page_offset":1}}""")));
+        var adapter = new QdrantAdapter(http, "http://localhost:6333", "cases");
+        Assert.Throws<InvalidDataException>(() => adapter.Batches().ToArray());
+        Assert.Throws<ArgumentOutOfRangeException>(() => adapter.Batches(0));
+    }
 
     [SkippableFact]
     public async Task SearchesLiveQdrantWithPrefiltersAndAnswers()

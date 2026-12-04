@@ -20,23 +20,14 @@ public sealed class QdrantOutcomeAdapter : IOutcomeAdapter
     {
         _client = client ?? throw new ArgumentNullException(nameof(client));
         Tag = tag ?? throw new ArgumentNullException(nameof(tag));
-        ArgumentException.ThrowIfNullOrWhiteSpace(endpoint);
-        ArgumentException.ThrowIfNullOrWhiteSpace(collection);
         ArgumentException.ThrowIfNullOrEmpty(optionKey);
         ArgumentException.ThrowIfNullOrEmpty(outcomeKey);
-        if (!Uri.TryCreate(endpoint, UriKind.Absolute, out Uri? uri) ||
-            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
-            uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0)
-            throw new ArgumentException("Use an HTTP(S) Qdrant endpoint without credentials, query or fragment.", nameof(endpoint));
-        if (collection is "." or ".." || collection.Any(character =>
-            !char.IsAsciiLetterOrDigit(character) && character is not ('_' or '-' or '.')))
-            throw new ArgumentException("Use a simple Qdrant collection name.", nameof(collection));
-        _collectionUrl = endpoint.TrimEnd('/') + "/collections/" + Uri.EscapeDataString(collection);
+        _collectionUrl = CollectionUrl(endpoint, collection);
         _optionKey = optionKey;
         _outcomeKey = outcomeKey;
         _exact = exact;
 
-        using JsonDocument metadata = Send(HttpMethod.Get, _collectionUrl, null);
+        using JsonDocument metadata = Send(_client, HttpMethod.Get, _collectionUrl, null);
         if (!TryProperty(metadata.RootElement, "result", out JsonElement result) ||
             !TryProperty(result, "config", out JsonElement config) ||
             !TryProperty(config, "params", out JsonElement parameters) ||
@@ -89,7 +80,7 @@ public sealed class QdrantOutcomeAdapter : IOutcomeAdapter
                     ["with_payload"] = new JsonArray(_outcomeKey),
                     ["params"] = new JsonObject { ["exact"] = _exact },
                 };
-                using JsonDocument response = Send(HttpMethod.Post, _collectionUrl + "/points/query", request);
+                using JsonDocument response = Send(_client, HttpMethod.Post, _collectionUrl + "/points/query", request);
                 if (!TryProperty(response.RootElement, "result", out JsonElement queryResult) ||
                     !TryProperty(queryResult, "points", out JsonElement points) || points.ValueKind != JsonValueKind.Array || points.GetArrayLength() > k)
                     throw new InvalidDataException("Qdrant returned an invalid point list.");
@@ -129,18 +120,32 @@ public sealed class QdrantOutcomeAdapter : IOutcomeAdapter
         return new JsonObject { ["key"] = key, ["match"] = new JsonObject { ["value"] = JsonSerializer.SerializeToNode(value) } };
     }
 
-    private static bool TryProperty(JsonElement element, string name, out JsonElement value)
+    internal static bool TryProperty(JsonElement element, string name, out JsonElement value)
     {
         if (element.ValueKind == JsonValueKind.Object) return element.TryGetProperty(name, out value);
         value = default;
         return false;
     }
 
-    private JsonDocument Send(HttpMethod method, string url, JsonNode? body)
+    internal static string CollectionUrl(string endpoint, string collection)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(endpoint);
+        ArgumentException.ThrowIfNullOrWhiteSpace(collection);
+        if (!Uri.TryCreate(endpoint, UriKind.Absolute, out Uri? uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+            uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0)
+            throw new ArgumentException("Use an HTTP(S) Qdrant endpoint without credentials, query or fragment.", nameof(endpoint));
+        if (collection is "." or ".." || collection.Any(character =>
+            !char.IsAsciiLetterOrDigit(character) && character is not ('_' or '-' or '.')))
+            throw new ArgumentException("Use a simple Qdrant collection name.", nameof(collection));
+        return endpoint.TrimEnd('/') + "/collections/" + Uri.EscapeDataString(collection);
+    }
+
+    internal static JsonDocument Send(HttpClient client, HttpMethod method, string url, JsonNode? body)
     {
         using var request = new HttpRequestMessage(method, url);
         if (body is not null) request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
-        using HttpResponseMessage response = _client.Send(request);
+        using HttpResponseMessage response = client.Send(request);
         response.EnsureSuccessStatusCode();
         using Stream stream = response.Content.ReadAsStream();
         return JsonDocument.Parse(stream);

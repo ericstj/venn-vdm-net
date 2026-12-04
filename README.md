@@ -13,6 +13,7 @@ Currently implemented:
 - A PostgreSQL/pgvector outcome adapter using a caller-owned `DbConnection` and parameterized filters.
 - A pgvector batch reader for pinned text vectors in ID order.
 - A Qdrant outcome adapter using a caller-owned `HttpClient`, with prefiltered indexed or exact search.
+- A Qdrant batch reader for pinned text vectors, including named vectors.
 - Text-only EmbeddingGemma 2 inference through ONNX Runtime, implementing
   `IEmbeddingGenerator<string, Embedding<float>>` in the separate `Venn.Net.EmbeddingGemma` project.
 - Trainable multinomial linear Choice heads with L-BFGS, stratified cross-validation
@@ -375,7 +376,9 @@ can change the evidence and decision. Neither Qdrant nor pgvector supports the s
 `PgVectorAdapter.Batches()` streams pinned 768-dimensional text vectors and optional
 outcomes from a caller-owned, open database connection. The application must ensure the
 stored vectors were produced with the pinned reader and classification protocol; a
-matching dimension alone does not establish compatibility.
+matching dimension alone does not establish compatibility. `QdrantAdapter.Batches()`
+scrolls a Qdrant collection with the same profile requirement; its non-null outcomes
+are returned as `JsonElement` values.
 
 With at least 320 cases across the selected options, compile a bilinear head using
 behavior cloning or advantage-weighted regression (AWR):
