@@ -7,7 +7,7 @@ using System.Text.Json.Nodes;
 
 namespace VennNet;
 
-internal sealed class VennIndexService(VennDecisionsApi api)
+internal sealed class VennIndexService(VennDecisionsApi api, VennFamilyService? families = null)
 {
     private readonly ConcurrentDictionary<string, Index> _indexes = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Question> _questions = new(StringComparer.Ordinal);
@@ -68,6 +68,8 @@ internal sealed class VennIndexService(VennDecisionsApi api)
     internal async Task<string> RegisterQuestionAsync(JsonObject request, CancellationToken cancellationToken)
     {
         ValidateQuestionType(request);
+        if (families?.GetRegression(Text(request["family"])) is not null)
+            throw Error("family_unsupported", "Regression questions do not use option prewarming");
         Question prepared = await PrepareAsync(request, cancellationToken).ConfigureAwait(false);
         JsonObject definition = request.DeepClone().AsObject();
         definition["type"] = "IndexApply";
@@ -86,8 +88,12 @@ internal sealed class VennIndexService(VennDecisionsApi api)
         if (inline && request.ContainsKey("question_ref") && request.Any(pair =>
             pair.Key is not ("type" or "question_ref" or "threshold" or "row_cap" or "batch_size")))
             throw Error("prewarm_override", "Re-register changed options or instructions");
-        Question question = await PrepareAsync(request, cancellationToken).ConfigureAwait(false);
-        JsonObject defaults = question.Definition;
+        RegressionFamily? regression = families?.GetRegression(Text(request["family"]));
+        if (regression is not null && request.ContainsKey("question_ref"))
+            throw Error("family_unsupported", "Regression questions do not use option prewarming");
+        if (regression?.TextOnly == true) throw Error("family_state", "This family requires text states");
+        Question? question = regression is null ? await PrepareAsync(request, cancellationToken).ConfigureAwait(false) : null;
+        JsonObject defaults = question?.Definition ?? request;
         bool hasCap = request.ContainsKey("row_cap") || defaults.ContainsKey("row_cap");
         bool hasBatch = request.ContainsKey("batch_size") || defaults.ContainsKey("batch_size");
         int cap = Limit(request.ContainsKey("row_cap") ? request["row_cap"] : defaults["row_cap"], hasCap, index.Vectors.Length, 0, 1_000_000);
@@ -95,10 +101,11 @@ internal sealed class VennIndexService(VennDecisionsApi api)
         if (inline && cap > 512) throw Error("stream_required", "Use /index-apply for responses above 512 rows", 413);
         double? threshold = request["threshold"] is null ? null : Number(request["threshold"], "threshold");
         if (threshold is < 0 or > 1) throw Error("threshold", "Threshold must be in [0,1]");
-        string? family = Text(request["family"]) ?? question.Family;
-        double? temperature = family is not null && api.Calibrations is not null
+        string? family = Text(request["family"]) ?? question?.Family;
+        double? temperature = family is not null && api.Calibrations is not null && question is not null
             ? api.Calibrations.GetTemperature(family, "Choice", question.Prepared.CalibrationTemperature) : null;
-        return new StreamRequest(index.Ids, index.Vectors, question.Prepared, Math.Min(cap, index.Vectors.Length), batch, threshold, temperature);
+        return new StreamRequest(index.Ids, index.Vectors, question?.Prepared, regression,
+            Math.Min(cap, index.Vectors.Length), batch, threshold, temperature);
     }
 
     private async Task<Question> PrepareAsync(JsonObject request, CancellationToken cancellationToken)
@@ -233,6 +240,6 @@ internal sealed class VennIndexService(VennDecisionsApi api)
 
     internal sealed record Index(JsonNode[] Ids, float[][] Vectors, JsonNode?[]? Outcomes);
     private sealed record Question(PreparedQuestion Prepared, string? Family, JsonObject Definition);
-    internal sealed record StreamRequest(JsonNode[] Ids, float[][] Vectors, PreparedQuestion Question,
+    internal sealed record StreamRequest(JsonNode[] Ids, float[][] Vectors, PreparedQuestion? Question, RegressionFamily? Regression,
         int Count, int BatchSize, double? Threshold, double? Temperature);
 }

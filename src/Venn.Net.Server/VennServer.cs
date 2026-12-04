@@ -37,9 +37,9 @@ public static class VennServer
         ValidateLoopbackUrls(bindUrls);
         builder.WebHost.UseUrls(bindUrls);
         WebApplication app = builder.Build();
-        var indexService = new VennIndexService(api);
         var families = new VennFamilyService(familyDirectory ?? Path.Combine(
             Environment.GetEnvironmentVariable("VENN_NET_HOME") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Venn.Net"), "families"));
+        var indexService = new VennIndexService(api, families);
         outcomeApi ??= new VennOutcomeApi();
         app.Use(async (context, next) =>
         {
@@ -173,10 +173,22 @@ public static class VennServer
                 int count = Math.Min(stream.BatchSize, stream.Count - offset);
                 var vectors = new float[count][];
                 Array.Copy(stream.Vectors, offset, vectors, 0, count);
-                DecisionResult[] decisions = await Task.Run(() => stream.Question.Choice(vectors, stream.Threshold, stream.Temperature), context.RequestAborted);
                 var rows = new JsonArray();
-                for (int i = 0; i < count; i++)
-                    rows.Add(VennIndexService.Row(decisions[i], stream.Ids[offset + i]));
+                if (stream.Regression is { } regression)
+                {
+                    RegressionAnswer[] predictions = await Task.Run(() => regression.Predict(vectors), context.RequestAborted);
+                    for (int i = 0; i < count; i++)
+                    {
+                        JsonObject row = VennDecisionsApi.RegressionRow(predictions[i]);
+                        row["id"] = stream.Ids[offset + i].DeepClone();
+                        rows.Add(row);
+                    }
+                }
+                else
+                {
+                    DecisionResult[] decisions = await Task.Run(() => stream.Question!.Choice(vectors, stream.Threshold, stream.Temperature), context.RequestAborted);
+                    for (int i = 0; i < count; i++) rows.Add(VennIndexService.Row(decisions[i], stream.Ids[offset + i]));
+                }
                 string line = new JsonObject { ["offset"] = offset, ["rows"] = rows }.ToJsonString() + "\n";
                 await context.Response.WriteAsync(line, context.RequestAborted);
                 await context.Response.Body.FlushAsync(context.RequestAborted);

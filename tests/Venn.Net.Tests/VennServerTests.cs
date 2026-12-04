@@ -21,6 +21,11 @@ public class VennServerTests
         family.Save(directory);
         RegressionFamily textOnly = RegressionFamily.Load(Path.Combine(AppContext.BaseDirectory, "regression_family_inputs.json"));
         textOnly.Save(directory);
+        string[] trainingTexts = Enumerable.Range(0, 20).Select(i => "sample " + new string('x', i + 1)).ToArray();
+        RegressionFamily textInputs = RegressionFamily.Fit("text-inputs", trainingTexts.Select(VectorFor).ToArray(),
+            Enumerable.Range(0, trainingTexts.Length).Select(i => (double)i).ToArray(),
+            new RegressionFamilyOptions { Folds = 2, Repeats = 1, Alphas = [1], Inputs = ["log_chars"], Texts = trainingTexts });
+        textInputs.Save(directory);
         try
         {
             VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));
@@ -47,6 +52,37 @@ public class VennServerTests
                 response = await client.DecideAsync(new JsonObject { ["index_ref"] = index }, questions);
                 Assert.Equal("id1", response["answers"]!["score"]!["rows"]![0]!["id"]!.GetValue<string>());
                 Assert.Equal(expected.Score, response["answers"]!["score"]!["rows"]![0]!["score"]!.GetValue<double>(), 10);
+                response = await client.DecideAsync(new JsonObject { ["index_ref"] = index },
+                    new JsonObject { ["apply"] = new JsonObject { ["type"] = "index_apply", ["family"] = family.Name } });
+                Assert.Equal(expected.Score, response["answers"]!["apply"]!["rows"]![0]!["score"]!.GetValue<double>(), 10);
+                Assert.Equal("id2", response["answers"]!["apply"]!["rows"]![1]!["id"]!.GetValue<string>());
+                response = await client.DecideAsync("first", new JsonObject
+                {
+                    ["apply"] = new JsonObject { ["type"] = "index_apply", ["family"] = family.Name },
+                });
+                Assert.Equal(expected.Score, response["answers"]!["apply"]!["score"]!.GetValue<double>(), 10);
+                using HttpResponseMessage stream = await http.PostAsJsonAsync(new Uri(new Uri(address), $"/index-apply/{index}"),
+                    new { type = "index_apply", family = family.Name, batch_size = 1, row_cap = 1 });
+                Assert.Equal(HttpStatusCode.OK, stream.StatusCode);
+                JsonNode chunk = JsonNode.Parse((await stream.Content.ReadAsStringAsync()).Trim())!;
+                Assert.Equal("id1", chunk["rows"]![0]!["id"]!.GetValue<string>());
+                Assert.Equal(expected.Score, chunk["rows"]![0]!["score"]!.GetValue<double>(), 10);
+                HttpRequestException badThreshold = await Assert.ThrowsAsync<HttpRequestException>(() => client.DecideAsync("first",
+                    new JsonObject { ["q"] = new JsonObject { ["type"] = "index_apply", ["family"] = family.Name, ["threshold"] = 1.1 } }));
+                Assert.Equal(HttpStatusCode.BadRequest, badThreshold.StatusCode);
+                Assert.Contains("threshold", badThreshold.Message);
+                HttpRequestException prewarmed = await Assert.ThrowsAsync<HttpRequestException>(() => client.DecideAsync("first",
+                    new JsonObject { ["q"] = new JsonObject { ["type"] = "index_apply", ["family"] = family.Name, ["question_ref"] = "missing" } }));
+                Assert.Equal(HttpStatusCode.UnprocessableEntity, prewarmed.StatusCode);
+                Assert.Contains("prewarm_override", prewarmed.Message);
+                JsonObject textApply = await client.DecideAsync(new JsonObject { ["texts"] = new JsonArray(trainingTexts[0], trainingTexts[1]) },
+                    new JsonObject { ["apply"] = new JsonObject { ["type"] = "index_apply", ["family"] = textInputs.Name } });
+                RegressionAnswer textExpected = textInputs.Predict(VectorFor(trainingTexts[0]), trainingTexts[0]);
+                Assert.Equal(textExpected.Score, textApply["answers"]!["apply"]!["rows"]![0]!["score"]!.GetValue<double>(), 10);
+                using HttpResponseMessage cannotStreamText = await http.PostAsJsonAsync(new Uri(new Uri(address), $"/index-apply/{index}"),
+                    new { type = "index_apply", family = textInputs.Name });
+                Assert.Equal(HttpStatusCode.UnprocessableEntity, cannotStreamText.StatusCode);
+                Assert.Contains("family_state", await cannotStreamText.Content.ReadAsStringAsync());
                 HttpRequestException wrongKind = await Assert.ThrowsAsync<HttpRequestException>(() => client.DecideAsync("first",
                     new JsonObject { ["q"] = new JsonObject { ["type"] = "choice", ["family"] = family.Name } }));
                 Assert.Equal(HttpStatusCode.UnprocessableEntity, wrongKind.StatusCode);

@@ -110,9 +110,9 @@ public sealed class VennDecisionsApi
                 RegressionFamily? family = families?.GetRegression(ReadString(question["family"]));
                 if (family is not null)
                 {
-                    if (type == "index_apply")
-                        throw Error("family_unsupported", "Regression IndexApply is not yet available", 422);
-                    if (type != "score" || question["criteria"] is not null)
+                    if (question.ContainsKey("question_ref"))
+                        throw Error("prewarm_override", "Regression questions do not use option prewarming", 422);
+                    if (type is not ("score" or "index_apply") || type == "score" && question["criteria"] is not null)
                         throw Error("family_kind", "A regression family answers Score questions", 422);
                     regressions.Add(name, family);
                     continue;
@@ -146,6 +146,7 @@ public sealed class VennDecisionsApi
         {
             if (regressions.TryGetValue(name, out RegressionFamily? regression))
             {
+                ReadThreshold((JsonObject)node!);
                 string[]? sourceTexts = null;
                 if (regression.TextOnly)
                 {
@@ -160,10 +161,11 @@ public sealed class VennDecisionsApi
                 if (stateVectors is not null && rows.Length > 512)
                     throw Error("stream_required", "Use /index-apply for responses above 512 rows", 413);
                 RegressionAnswer[] predictions = regression.Predict(rows, sourceTexts);
+                string type = ReadString(node!["type"])!;
                 if (stateVectors is null)
                 {
                     JsonObject answer = RegressionRow(predictions[0]);
-                    answer["type"] = "score";
+                    answer["type"] = type;
                     answers[name] = answer;
                 }
                 else
@@ -175,7 +177,7 @@ public sealed class VennDecisionsApi
                         row["id"] = registeredIndex is null ? JsonValue.Create(i) : registeredIndex.Ids[i].DeepClone();
                         predictionsJson.Add(row);
                     }
-                    answers[name] = new JsonObject { ["type"] = "score", ["rows"] = predictionsJson };
+                    answers[name] = new JsonObject { ["type"] = type, ["rows"] = predictionsJson };
                 }
                 continue;
             }
@@ -238,7 +240,7 @@ public sealed class VennDecisionsApi
         };
     }
 
-    private static JsonObject RegressionRow(RegressionAnswer answer) => new()
+    internal static JsonObject RegressionRow(RegressionAnswer answer) => new()
     {
         ["score"] = answer.Score,
         ["interval"] = new JsonArray(answer.Lower, answer.Upper),
@@ -263,7 +265,7 @@ public sealed class VennDecisionsApi
             int count = Math.Min(stream.BatchSize, stream.Count - offset);
             var batch = new float[count][];
             Array.Copy(stream.Vectors, offset, batch, 0, count);
-            DecisionResult[] decisions = stream.Question.Choice(batch, stream.Threshold, stream.Temperature);
+            DecisionResult[] decisions = stream.Question!.Choice(batch, stream.Threshold, stream.Temperature);
             for (int i = 0; i < count; i++) rows.Add(VennIndexService.Row(decisions[i], stream.Ids[offset + i]));
             offset += count;
             batches++;
