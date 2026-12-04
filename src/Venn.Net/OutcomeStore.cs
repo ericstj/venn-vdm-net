@@ -395,7 +395,7 @@ public sealed class OutcomeStore : IOutcomeAdapter
         return answer;
     }
 
-    private static bool Matches(Dictionary<string, object?> metadata, IReadOnlyDictionary<string, object?> filters)
+    internal static bool Matches(IReadOnlyDictionary<string, object?> metadata, IReadOnlyDictionary<string, object?> filters)
     {
         foreach (KeyValuePair<string, object?> pair in filters)
             if (!ScalarEquals(metadata.GetValueOrDefault(pair.Key), pair.Value)) return false;

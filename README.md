@@ -15,7 +15,7 @@ Currently implemented:
 - A Qdrant outcome adapter using a caller-owned `HttpClient`, with prefiltered indexed or exact search.
 - A Qdrant batch reader for pinned text vectors, including named vectors.
 - Weaviate outcome search and a text-vector batch reader for unnamed or named vectors.
-- A pinned text-vector batch reader for sequential-ID FAISS indexes, in the optional
+- FAISS outcome search and a pinned text-vector batch reader for sequential-ID indexes, in the optional
   `Venn.Net.Faiss` project using the prerelease community `Faiss.NET` binding.
 - EmbeddingGemma 2 text and RGB image inference through ONNX Runtime in the separate
   `Venn.Net.EmbeddingGemma` project; the text reader implements `IEmbeddingGenerator<string, Embedding<float>>`.
@@ -48,9 +48,10 @@ payloads.
 The reader uses an ONNX export rather than upstream's PyTorch reader;
 equivalence to the original PyTorch reader has not been established.
 
-The FAISS reader supports reconstructable sequential-ID indexes without an explicit-ID
-interface; caller-owned index, IDs and outcomes must stay aligned and callers must
-serialize reads and writes. FAISS outcome search is not yet implemented.
+FAISS adapters support reconstructable sequential-ID indexes without an explicit-ID
+interface; caller-owned indexes, IDs, outcomes and metadata must stay aligned and callers
+must serialize reads and writes. Outcome filters rebuild an exact eligible subset before
+search; float16 exact-key overrides use caller-supplied key-to-position maps.
 
 The generic head's probabilities are not calibrated for a particular task; see
 [Venn's limitations](https://github.com/markrussinovich/venn-vdm/blob/f10c2c9/docs/limitations.md).
