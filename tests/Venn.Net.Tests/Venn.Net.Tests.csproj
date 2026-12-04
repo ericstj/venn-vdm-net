@@ -30,6 +30,7 @@
     <None Include="linear_family_oracle.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="gen_linear_family_oracle.py" CopyToOutputDirectory="PreserveNewest" />
     <None Include="reader_oracle.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="image_reader_oracle.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="residual_family_*.json;residual_family_*.pt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="gen_residual_family_oracle.py" CopyToOutputDirectory="PreserveNewest" />
     <None Include="regression_family_*.json;regression_family_*.npz" CopyToOutputDirectory="PreserveNewest" />

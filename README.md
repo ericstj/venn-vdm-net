@@ -14,8 +14,8 @@ Currently implemented:
 - A pgvector batch reader for pinned text vectors in ID order.
 - A Qdrant outcome adapter using a caller-owned `HttpClient`, with prefiltered indexed or exact search.
 - A Qdrant batch reader for pinned text vectors, including named vectors.
-- Text-only EmbeddingGemma 2 inference through ONNX Runtime, implementing
-  `IEmbeddingGenerator<string, Embedding<float>>` in the separate `Venn.Net.EmbeddingGemma` project.
+- EmbeddingGemma 2 text and RGB image inference through ONNX Runtime in the separate
+  `Venn.Net.EmbeddingGemma` project; the text reader implements `IEmbeddingGenerator<string, Embedding<float>>`.
 - Trainable multinomial linear Choice heads with L-BFGS, stratified cross-validation
   over the upstream C grid, out-of-fold temperature fitting, and upstream-compatible
   linear-family JSON/NumPy interchange.
@@ -38,7 +38,7 @@ Currently implemented:
 - A Decisions API translator for standard text Choice, Score and Noul questions.
 
 This is not yet a complete port. The HTTP host currently exposes health and standard text
-Choice, Score and Noul decisions; additional provider-specific index adapters, media, extension/family routes, other CLI
+Choice, Score and Noul decisions; additional provider-specific index adapters, HTTP media, extension/family routes, other CLI
 commands remain unimplemented. The stdio MCP bridge exposes one `decide` tool. History is
 in-memory only, and the optional Trasgo-shaped packet stores references rather than event
 payloads.
@@ -347,9 +347,29 @@ at eight intra-op threads); pass your own `SessionOptions` to `Load` to change t
 float[][] vectors = reader.EncodeBatch(tickets);
 ```
 
-The reader is text-only. ONNX Runtime is a native dependency; Python is not used
-at runtime. The reader has been compared with the pinned ONNX export; parity with
-the original PyTorch reader has not yet been established.
+ONNX Runtime is a native dependency; Python is not used at runtime. The text reader
+has been compared with the pinned ONNX export; parity with the original PyTorch text
+reader has not yet been established.
+
+## Image reader
+
+In addition to `onnx/model.onnx` and its data file above, download
+`onnx/vision_encoder.onnx` and `onnx/vision_encoder.onnx_data` from the same pinned
+ONNX revision. The additional weights are approximately 671 MB.
+
+```csharp
+using var imageReader = EmbeddingGemmaImageReader.Load(@"C:\models\embeddinggemma-2-onnx");
+// rgb contains count contiguous uint8 RGB frames of the same height and width.
+float[][] vectors = imageReader.EncodeFrames(rgb, count, height, width, ImageRepresentation.Thirds70);
+VectorTag tag = EmbeddingGemmaImageReader.Tag(ImageRepresentation.Thirds70);
+```
+
+`Image70` and `Image280` embed whole frames; `Thirds70` embeds the left, center and
+right fields separately and concatenates them. Batches are limited to 128 frames,
+four million pixels per frame and 64 million bytes, with both dimensions at least 3.
+Frames are processed sequentially. The CPU ONNX path has been compared with selected
+upstream CUDA bf16 images; numerical results differ slightly and broad equivalence
+across images and runtimes has not been established.
 
 ## Outcome decisions
 

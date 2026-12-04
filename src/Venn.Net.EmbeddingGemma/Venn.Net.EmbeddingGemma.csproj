@@ -10,7 +10,7 @@
     <PackageId>Venn.Net.EmbeddingGemma</PackageId>
     <Version>0.1.0</Version>
     <Authors>ericstj</Authors>
-    <Description>EmbeddingGemma 2 text embeddings for Venn.Net using ONNX Runtime.</Description>
+    <Description>EmbeddingGemma 2 text and image embeddings for Venn.Net using ONNX Runtime.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/ericstj/venn-vdm-net</PackageProjectUrl>
     <RepositoryUrl>https://github.com/ericstj/venn-vdm-net</RepositoryUrl>
