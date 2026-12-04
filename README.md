@@ -19,6 +19,7 @@ Currently implemented:
   `Venn.Net.Faiss` project using the prerelease community `Faiss.NET` binding.
 - LanceDB outcome search and a pinned text-vector batch reader in the optional `Venn.Net.LanceDB`
   project using the community LanceDB binding.
+- Azure AI Search outcome search and a keyset-paginated pinned text-vector batch reader.
 - EmbeddingGemma 2 text and RGB image inference through ONNX Runtime in the separate
   `Venn.Net.EmbeddingGemma` project; the text reader implements `IEmbeddingGenerator<string, Embedding<float>>`.
 - Trainable multinomial linear Choice heads with L-BFGS, stratified cross-validation
@@ -61,6 +62,13 @@ The synchronous adapter blocks on the binding's async API and does not support e
 The vector reader streams Arrow batches with float32 or float64 list vectors and string, Boolean,
 or numeric scalar outcomes; its synchronous enumeration also blocks on the binding's async API.
 The binding includes native libraries for Windows x64, Linux x64 and macOS arm64.
+
+Azure AI Search adapters use a caller-authenticated `HttpClient` and REST API version `2024-07-01`.
+Outcome filters must be filterable, result fields retrievable, and `k` at most 1,000. Vector
+scores are converted using `(1 - score) / score`; the index configures the metric. Searches are
+eventually consistent and do not support exact-key overrides. The scan requires a sortable and
+filterable string key and is not snapshot isolated. Azure integration has been tested with HTTP
+fixtures, not a live service.
 
 The generic head's probabilities are not calibrated for a particular task; see
 [Venn's limitations](https://github.com/markrussinovich/venn-vdm/blob/f10c2c9/docs/limitations.md).
