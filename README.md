@@ -14,6 +14,7 @@ Currently implemented:
 - A pgvector batch reader for pinned text vectors in ID order.
 - A Qdrant outcome adapter using a caller-owned `HttpClient`, with prefiltered indexed or exact search.
 - A Qdrant batch reader for pinned text vectors, including named vectors.
+- Weaviate outcome search and a text-vector batch reader for unnamed or named vectors.
 - EmbeddingGemma 2 text and RGB image inference through ONNX Runtime in the separate
   `Venn.Net.EmbeddingGemma` project; the text reader implements `IEmbeddingGenerator<string, Embedding<float>>`.
 - Trainable multinomial linear Choice heads with L-BFGS, stratified cross-validation
@@ -406,15 +407,18 @@ Use `OutcomeAdapterService` to make the same decisions with a caller-owned store
 For example, `new QdrantOutcomeAdapter(httpClient, endpoint, "cases", tag)` uses the
 collection's unnamed Euclidean vector and `option`/`outcome` payload fields. Qdrant
 uses its index by default; `exact: true` requests exhaustive search. Approximate search
-can change the evidence and decision. Neither Qdrant nor pgvector supports the separate
-`exactMatch` float16-key override.
+can change the evidence and decision. `WeaviateOutcomeAdapter` uses an unnamed vector,
+the collection's configured distance metric, and GraphQL equality prefilters. Weaviate
+requires suitable property indexing (including null-state indexing for null filters).
+Qdrant, pgvector and Weaviate do not support the separate `exactMatch` float16-key override.
 
 `PgVectorAdapter.Batches()` streams pinned 768-dimensional text vectors and optional
 outcomes from a caller-owned, open database connection. The application must ensure the
 stored vectors were produced with the pinned reader and classification protocol; a
 matching dimension alone does not establish compatibility. `QdrantAdapter.Batches()`
-scrolls a Qdrant collection with the same profile requirement; its non-null outcomes
-are returned as `JsonElement` values.
+scrolls a Qdrant collection with the same profile requirement. `WeaviateAdapter.Batches()`
+scrolls an unnamed or named vector in UUID order. Both HTTP readers return non-null
+outcomes as `JsonElement` values.
 
 With at least 320 cases across the selected options, compile a bilinear head using
 behavior cloning or advantage-weighted regression (AWR):
@@ -473,6 +477,8 @@ To run the pgvector integration test, set `VENN_PGVECTOR_CONNECTION_STRING` to a
 PostgreSQL database with the pgvector extension installed; the test uses a temporary table.
 Set `VENN_QDRANT_ENDPOINT` to a Qdrant server to run the Qdrant integration test,
 which creates and deletes a uniquely named collection.
+Set `VENN_WEAVIATE_ENDPOINT` to run the Weaviate tests, which create and delete
+uniquely named collections.
 
 ## Benchmarks
 
