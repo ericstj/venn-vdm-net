@@ -123,8 +123,9 @@ internal sealed class VennIndexService(VennDecisionsApi api, VennFamilyService? 
         if (question is not null && families?.GetChoice(family, api.Model) is { } choiceFamily)
         {
             choice = choiceFamily.Bind(question.Instructions, question.Options);
+            if (choiceFamily.Fields && (inline || !choiceFamily.UsesFallback(question.Options.Length)))
+                throw Error("family_state", "Multi-vector families cannot consume single-vector index rows");
             if (choiceFamily.UsesFallback(question.Options.Length)) choice = null;
-            else if (choiceFamily.Fields) throw Error("family_state", "Multi-vector families cannot consume single-vector index rows");
         }
         double? temperature = family is not null && api.Calibrations is not null && question is not null
             ? api.Calibrations.GetTemperature(family, "Choice", question.Prepared.CalibrationTemperature) : null;

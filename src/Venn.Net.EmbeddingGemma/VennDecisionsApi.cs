@@ -142,7 +142,12 @@ public sealed class VennDecisionsApi
                 if (TryTextRows(population, texts) is { } indices) extensionTextIndices.Add(name, indices);
                 continue;
             }
-            if (stateVectors is not null || stateTextIndices is not null) throw Error("unsupported_input", "Standard questions answer one state");
+            if (stateVectors is not null || stateTextIndices is not null)
+            {
+                VennFamilyService.ChoiceFamily? family = families?.GetChoice(ReadString(question["family"]), _model);
+                if (family is null) throw Error("unsupported_input", "Standard questions answer one state");
+                if (!family.Fields) throw Error("family_state", "This family was registered with single-vector states", 422);
+            }
             mapped.Add(name, ParseQuestion(name, question, texts, Calibrations is not null || families is not null));
         }
 
@@ -248,20 +253,24 @@ public sealed class VennDecisionsApi
             if (familyChoice is not null)
             {
                 Func<float[][], double?, DecisionResult[]> bound = familyChoice.Bind(instructions, options);
+                if (familyChoice.Fields != (stateVectors is not null))
+                    throw Error("family_state", familyChoice.Fields ? "This family requires multi-field states" : "This family requires a single-vector state", 422);
                 if (familyChoice.UsesFallback(options.Length))
                 {
                     temperature = question.Family is not null && Calibrations is not null
                         ? Calibrations.GetTemperature(question.Family, "Choice", prepared.CalibrationTemperature) : null;
-                    decision = prepared.Choice(stateVector!, temperature: temperature);
+                    float[] fallbackState = stateVectors is null ? stateVector! : Mean(stateVectors);
+                    decision = prepared.Choice(fallbackState, temperature: temperature);
                 }
                 else
                 {
-                    if (familyChoice.Fields) throw Error("family_state", "This family requires multi-field states", 422);
-                    decision = bound([stateVector!], null)[0];
+                    decision = stateVectors is null ? bound([stateVector!], null)[0] :
+                        familyChoice.DecideFields(instructions, options, stateVectors);
                 }
             }
             else
             {
+                if (stateVectors is not null) throw Error("unsupported_input", "Standard questions answer one state");
                 decision = question.Kind switch
                 {
                     "choice" => prepared.Choice(stateVector!, temperature: temperature),
@@ -664,6 +673,14 @@ public sealed class VennDecisionsApi
     {
         double result = 0;
         foreach (float value in vector) result += (double)value * value;
+        return result;
+    }
+
+    private static float[] Mean(float[][] rows)
+    {
+        var result = new float[VennModel.Dimensions];
+        foreach (float[] row in rows)
+            for (int i = 0; i < result.Length; i++) result[i] += row[i] / rows.Length;
         return result;
     }
 

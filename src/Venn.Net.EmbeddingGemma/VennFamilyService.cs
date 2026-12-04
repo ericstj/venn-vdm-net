@@ -121,5 +121,8 @@ internal sealed class VennFamilyService(string directory)
             ResidualChoiceFamily residual = _residual!.WithInstructions(instructions);
             return (states, threshold) => residual.Decide(states, labels, threshold);
         }
+
+        internal DecisionResult DecideFields(float[] instructions, IReadOnlyList<VennOption> options, float[][] fields)
+            => _residual!.WithInstructions(instructions).DecideFields(fields, options.Select(option => option.Label).ToArray());
     }
 }

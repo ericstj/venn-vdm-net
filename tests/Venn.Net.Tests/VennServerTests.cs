@@ -160,9 +160,32 @@ public class VennServerTests
                     JsonNode fallbackRow = JsonNode.Parse((await fieldsFallback.Content.ReadAsStringAsync()).Trim())!["rows"]![0]!;
                     DecisionResult fallbackExpected = model.Prepare(instructions, options.Reverse().Take(2).ToArray()).Choice(states[0]);
                     Assert.Equal(fallbackExpected.Probabilities[labels[0]], fallbackRow["probabilities"]![labels[0]]!.GetValue<double>(), 8);
+                    using HttpResponseMessage fieldsInline = await http.PostAsJsonAsync("/api/alpha/decisions", new
+                    {
+                        model = "venn-1",
+                        state = new { index_ref = index },
+                        questions = new { apply = new { type = "index_apply", family = name, instructions_vec = instructions, options = selected[..2] } },
+                    });
+                    Assert.Equal(HttpStatusCode.UnprocessableEntity, fieldsInline.StatusCode);
                     HttpRequestException invalidFields = await Assert.ThrowsAsync<HttpRequestException>(() => client.DecideAsync("first",
                         new JsonObject { ["choice"] = choiceQuestion.DeepClone() }));
                     Assert.Contains("family_state", invalidFields.Message);
+                    float[][] fields = [states[0].Select(value => value * 2).ToArray(), states[1]];
+                    JsonObject fieldState = new()
+                    {
+                        ["vectors"] = new JsonArray(fields.Select(field => (JsonNode?)new JsonArray(field.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray())).ToArray()),
+                    };
+                    JsonObject fieldAnswer = await client.DecideAsync(fieldState, new JsonObject { ["choice"] = choiceQuestion.DeepClone() });
+                    DecisionResult fieldExpected = residual!.WithInstructions(instructions).DecideFields(fields, labels);
+                    Assert.Equal(fieldExpected.Probabilities[labels[0]] / (1 - fieldExpected.Probabilities["none"]),
+                        fieldAnswer["answers"]!["choice"]!["probabilities"]![labels[0]]!.GetValue<double>(), 8);
+                    var twoCriteria = new JsonObject { [labels[0]] = "criterion:" + labels[0], [labels[1]] = "criterion:" + labels[1] };
+                    choiceQuestion["criteria"] = twoCriteria;
+                    fieldAnswer = await client.DecideAsync(fieldState, new JsonObject { ["choice"] = choiceQuestion.DeepClone() });
+                    float[] mean = fields[0].Zip(fields[1], (a, b) => (a + b) / 2).ToArray();
+                    DecisionResult fieldFallback = model.Prepare(instructions, options.Reverse().Take(2).ToArray()).Choice(mean);
+                    Assert.Equal(fieldFallback.Probabilities[labels[0]] / (1 - fieldFallback.Probabilities["none"]),
+                        fieldAnswer["answers"]!["choice"]!["probabilities"]![labels[0]]!.GetValue<double>(), 8);
                     return;
                 }
                 Assert.Equal(HttpStatusCode.OK, streamed.StatusCode);
