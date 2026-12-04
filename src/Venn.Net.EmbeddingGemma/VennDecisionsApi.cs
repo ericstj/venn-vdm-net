@@ -11,6 +11,7 @@ public sealed class VennDecisionsApi
     private static readonly JsonSerializerOptions TextOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private readonly VennModel _model;
     private readonly Func<IReadOnlyList<string>, CancellationToken, Task<float[][]>> _embed;
+    private readonly Func<IReadOnlyList<string>, EmbeddingPrompt, CancellationToken, Task<float[][]>>? _embedWithPrompt;
 
     /// <summary>Create an API translator with a batch text embedder.</summary>
     public VennDecisionsApi(VennModel model,
@@ -22,9 +23,19 @@ public sealed class VennDecisionsApi
     /// <summary>Create an API translator with an optional persistent calibration registry.</summary>
     public VennDecisionsApi(VennModel model,
         Func<IReadOnlyList<string>, CancellationToken, Task<float[][]>> embed, CalibrationRegistry? calibrations)
+        : this(model, embed, null, calibrations)
+    {
+    }
+
+    /// <summary>Create an API translator with task-specific text embeddings and optional calibrations.</summary>
+    public VennDecisionsApi(VennModel model,
+        Func<IReadOnlyList<string>, CancellationToken, Task<float[][]>> embed,
+        Func<IReadOnlyList<string>, EmbeddingPrompt, CancellationToken, Task<float[][]>>? embedWithPrompt,
+        CalibrationRegistry? calibrations)
     {
         _model = model ?? throw new ArgumentNullException(nameof(model));
         _embed = embed ?? throw new ArgumentNullException(nameof(embed));
+        _embedWithPrompt = embedWithPrompt;
         Calibrations = calibrations;
     }
 
@@ -40,6 +51,7 @@ public sealed class VennDecisionsApi
         ArgumentNullException.ThrowIfNull(textService);
         _model = textService.Model;
         _embed = textService.EmbedBatchAsync;
+        _embedWithPrompt = textService.SupportsPromptEmbeddings ? textService.EmbedBatchAsync : null;
         Calibrations = calibrations;
     }
 
@@ -142,6 +154,7 @@ public sealed class VennDecisionsApi
         }
 
         var answers = new JsonObject();
+        var promptVectors = new Dictionary<string, float[][]>(StringComparer.Ordinal);
         foreach ((string name, JsonNode? node) in questionObjects)
         {
             if (regressions.TryGetValue(name, out RegressionFamily? regression))
@@ -150,8 +163,6 @@ public sealed class VennDecisionsApi
                 string[]? sourceTexts = null;
                 if (regression.TextOnly)
                 {
-                    if (regression.Prompt != "Classification")
-                        throw Error("family_state", "This family needs a non-default text embedding prompt", 422);
                     if (stateTextIndices is not null) sourceTexts = stateTextIndices.Select(i => texts[i]).ToArray();
                     else if (request["state"] is JsonValue || request["state"] is JsonObject obj && obj.ContainsKey("text"))
                         sourceTexts = [StateText(request["state"])];
@@ -160,6 +171,20 @@ public sealed class VennDecisionsApi
                 float[][] rows = stateVectors ?? [stateVector!];
                 if (stateVectors is not null && rows.Length > 512)
                     throw Error("stream_required", "Use /index-apply for responses above 512 rows", 413);
+                if (regression.Prompt != "Classification")
+                {
+                    if (_embedWithPrompt is null)
+                        throw Error("family_state", "This family needs a non-default text embedding prompt", 422);
+                    if (!promptVectors.TryGetValue(regression.Prompt, out float[][]? embedded))
+                    {
+                        embedded = await _embedWithPrompt(sourceTexts!, Enum.Parse<EmbeddingPrompt>(regression.Prompt), cancellationToken).ConfigureAwait(false);
+                        if (embedded is null || embedded.Length != sourceTexts!.Length || embedded.Any(vector => vector is null ||
+                            vector.Length != VennModel.Dimensions || vector.Any(value => !float.IsFinite(value)) || NormSquared(vector) <= 1e-24))
+                            throw new InvalidDataException("The embedding generator returned invalid venn-1 vectors.");
+                        promptVectors.Add(regression.Prompt, embedded);
+                    }
+                    rows = embedded;
+                }
                 RegressionAnswer[] predictions = regression.Predict(rows, sourceTexts);
                 string type = ReadString(node!["type"])!;
                 if (stateVectors is null)

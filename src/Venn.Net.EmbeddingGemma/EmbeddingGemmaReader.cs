@@ -48,13 +48,7 @@ public sealed class EmbeddingGemmaReader : IEmbeddingGenerator<string, Embedding
         SessionOptions? sessionOptions = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
-        string prefix = prompt switch
-        {
-            EmbeddingPrompt.Classification => "task: classification | query: ",
-            EmbeddingPrompt.SentenceSimilarity => "task: sentence similarity | query: ",
-            EmbeddingPrompt.Clustering => "task: clustering | query: ",
-            _ => throw new ArgumentOutOfRangeException(nameof(prompt))
-        };
+        string prefix = Prefix(prompt);
         var tokenizer = new GemmaTokenizer(Path.Combine(directory, "tokenizer.model"));
         string model = Path.Combine(directory, "onnx", "model.onnx");
         InferenceSession session;
@@ -66,6 +60,15 @@ public sealed class EmbeddingGemmaReader : IEmbeddingGenerator<string, Embedding
         else session = new InferenceSession(model, sessionOptions);
         return new EmbeddingGemmaReader(session, tokenizer, prefix);
     }
+
+    private static string Prefix(EmbeddingPrompt prompt)
+        => prompt switch
+        {
+            EmbeddingPrompt.Classification => "task: classification | query: ",
+            EmbeddingPrompt.SentenceSimilarity => "task: sentence similarity | query: ",
+            EmbeddingPrompt.Clustering => "task: clustering | query: ",
+            _ => throw new ArgumentOutOfRangeException(nameof(prompt))
+        };
 
     /// <summary>The default maximum number of texts encoded per ONNX run.</summary>
     public const int DefaultBatchSize = 32;
@@ -92,9 +95,17 @@ public sealed class EmbeddingGemmaReader : IEmbeddingGenerator<string, Embedding
     /// at most <paramref name="maxBatchTokens"/> padded tokens.
     /// </summary>
     public float[][] EncodeBatch(IReadOnlyList<string> texts, int batchSize = DefaultBatchSize, int maxBatchTokens = DefaultMaxBatchTokens)
-        => EncodeBatch(texts, batchSize, maxBatchTokens, CancellationToken.None);
+        => EncodeBatch(texts, _prompt, batchSize, maxBatchTokens, CancellationToken.None);
 
-    private float[][] EncodeBatch(IReadOnlyList<string> texts, int batchSize, int maxBatchTokens, CancellationToken cancellationToken)
+    /// <summary>Encode texts with a specific task prompt using the same model session.</summary>
+    public float[][] EncodeBatch(IReadOnlyList<string> texts, EmbeddingPrompt prompt,
+        int batchSize = DefaultBatchSize, int maxBatchTokens = DefaultMaxBatchTokens)
+        => EncodeBatch(texts, Prefix(prompt), batchSize, maxBatchTokens, CancellationToken.None);
+
+    internal float[][] EncodeBatch(IReadOnlyList<string> texts, EmbeddingPrompt prompt, CancellationToken cancellationToken)
+        => EncodeBatch(texts, Prefix(prompt), DefaultBatchSize, DefaultMaxBatchTokens, cancellationToken);
+
+    private float[][] EncodeBatch(IReadOnlyList<string> texts, string prompt, int batchSize, int maxBatchTokens, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(texts);
         ArgumentOutOfRangeException.ThrowIfLessThan(batchSize, 1);
@@ -102,7 +113,7 @@ public sealed class EmbeddingGemmaReader : IEmbeddingGenerator<string, Embedding
         ObjectDisposedException.ThrowIf(_disposed, this);
         var tokens = new int[texts.Count][];
         for (int i = 0; i < tokens.Length; i++)
-            tokens[i] = _tokenizer.Encode(texts[i] ?? throw new ArgumentException("Texts cannot be null.", nameof(texts)), _prompt);
+            tokens[i] = _tokenizer.Encode(texts[i] ?? throw new ArgumentException("Texts cannot be null.", nameof(texts)), prompt);
         int[] order = new int[tokens.Length];
         for (int i = 0; i < order.Length; i++) order[i] = i;
         Array.Sort(order, (a, b) => tokens[b].Length != tokens[a].Length ? tokens[b].Length.CompareTo(tokens[a].Length) : a.CompareTo(b));
@@ -161,7 +172,7 @@ public sealed class EmbeddingGemmaReader : IEmbeddingGenerator<string, Embedding
         ArgumentNullException.ThrowIfNull(values);
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
-        float[][] vectors = EncodeBatch(values as IReadOnlyList<string> ?? values.ToArray(), DefaultBatchSize, DefaultMaxBatchTokens, cancellationToken);
+        float[][] vectors = EncodeBatch(values as IReadOnlyList<string> ?? values.ToArray(), _prompt, DefaultBatchSize, DefaultMaxBatchTokens, cancellationToken);
         var output = new GeneratedEmbeddings<Embedding<float>>(vectors.Length);
         DateTimeOffset created = DateTimeOffset.UtcNow;
         foreach (float[] vector in vectors) output.Add(new Embedding<float>(vector) { CreatedAt = created });

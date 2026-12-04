@@ -13,6 +13,82 @@ namespace VennNetTests;
 
 public class VennServerTests
 {
+    [SkippableFact]
+    public async Task UsesConfiguredReaderForRegressionFamilyPrompt()
+    {
+        string? path = Environment.GetEnvironmentVariable("VENN_READER_MODEL_DIR");
+        Skip.If(string.IsNullOrEmpty(path), "Set VENN_READER_MODEL_DIR to the ONNX model directory to run the reader test.");
+        string directory = Path.Combine(Path.GetTempPath(), "venn-family-" + Guid.NewGuid().ToString("N"));
+        RegressionFamily family = RegressionFamily.Load(Path.Combine(AppContext.BaseDirectory, "regression_family_inputs.json"));
+        family.Save(directory);
+        try
+        {
+            VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));
+            using var reader = EmbeddingGemmaReader.Load(path!);
+            var api = new VennDecisionsApi(new VennTextService(model, reader));
+            await using WebApplication app = VennServer.CreateApp(api, "http://127.0.0.1:0", null, null, null, directory);
+            await app.StartAsync();
+            try
+            {
+                string address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+                using var http = new HttpClient();
+                var client = new VennClient(http, address);
+                const string text = "A sentence for similarity";
+                RegressionAnswer expected = family.Predict(reader.EncodeBatch([text], EmbeddingPrompt.SentenceSimilarity)[0], text);
+                JsonObject result = await client.DecideAsync(text,
+                    new JsonObject { ["score"] = new JsonObject { ["type"] = "score", ["family"] = family.Name } });
+                Assert.Equal(expected.Score, result["answers"]!["score"]!["score"]!.GetValue<double>(), 10);
+            }
+            finally { await app.StopAsync(); }
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public async Task UsesEachRegressionFamilyPromptForTextStates()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "venn-family-" + Guid.NewGuid().ToString("N"));
+        RegressionFamily family = RegressionFamily.Load(Path.Combine(AppContext.BaseDirectory, "regression_family_inputs.json"));
+        family.Save(directory);
+        try
+        {
+            VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));
+            int promptCalls = 0;
+            var api = new VennDecisionsApi(model, (texts, _) => Task.FromResult(texts.Select(VectorFor).ToArray()),
+                (texts, prompt, _) =>
+                {
+                    Assert.Equal(EmbeddingPrompt.SentenceSimilarity, prompt);
+                    promptCalls++;
+                    return Task.FromResult(texts.Select(text => VectorFor("similarity: " + text)).ToArray());
+                }, null);
+            await using WebApplication app = VennServer.CreateApp(api, "http://127.0.0.1:0", null, null, null, directory);
+            await app.StartAsync();
+            try
+            {
+                string address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+                using var http = new HttpClient();
+                var client = new VennClient(http, address);
+                JsonObject questions = new()
+                {
+                    ["score"] = new JsonObject { ["type"] = "score", ["family"] = family.Name },
+                    ["apply"] = new JsonObject { ["type"] = "index_apply", ["family"] = family.Name },
+                };
+                JsonObject result = await client.DecideAsync(new JsonObject { ["texts"] = new JsonArray("first", "second") }, questions);
+                RegressionAnswer expected = family.Predict(VectorFor("similarity: first"), "first");
+                Assert.Equal(expected.Score, result["answers"]!["score"]!["rows"]![0]!["score"]!.GetValue<double>(), 10);
+                Assert.Equal(expected.Score, result["answers"]!["apply"]!["rows"]![0]!["score"]!.GetValue<double>(), 10);
+                Assert.Equal(1, promptCalls);
+                JsonObject single = await client.DecideAsync("first", questions);
+                Assert.Equal(expected.Score, single["answers"]!["score"]!["score"]!.GetValue<double>(), 10);
+                HttpRequestException vector = await Assert.ThrowsAsync<HttpRequestException>(() => client.DecideAsync(
+                    new JsonObject { ["vector"] = new JsonArray(VectorFor("first").Select(value => (JsonNode?)JsonValue.Create(value)).ToArray()) }, questions));
+                Assert.Contains("family_state", vector.Message);
+            }
+            finally { await app.StopAsync(); }
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Fact]
     public async Task AnswersWithPersistedRegressionFamilies()
     {

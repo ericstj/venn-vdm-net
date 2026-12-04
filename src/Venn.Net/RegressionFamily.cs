@@ -335,6 +335,12 @@ public sealed class RegressionFamily
             string[] inputs = metadata["inputs"]?.AsArray().Select(value => value!.GetValue<string>()).ToArray() ?? [];
             if (inputs.Any(input => !InputNames.Contains(input)) || inputs.Distinct().Count() != inputs.Length)
                 throw new InvalidDataException("Unknown regression inputs.");
+            string prompt = metadata["prompt"]?.GetValue<string>() ?? "Classification";
+            if (!Prompts.Contains(prompt)) throw new InvalidDataException("Unknown regression prompt.");
+            bool textOnly = prompt != "Classification" || inputs.Length > 0;
+            if (metadata["text_only"] is not null && metadata["text_only"]!.GetValue<bool>() != textOnly)
+                throw new InvalidDataException("Regression text-only flag does not match its inputs and prompt.");
+            metadata["text_only"] ??= JsonValue.Create(textOnly);
             JsonObject report = metadata["report"]!.AsObject();
             string checksum = report["checksum"]!.GetValue<string>();
             Dictionary<string, (int[] Shape, double[] Values)> stored =

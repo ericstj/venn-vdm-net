@@ -75,6 +75,14 @@ public class RegressionFamilyTests
             Assert.Throws<ArgumentException>(() => loaded.Predict(oracle.Probes));
 
             JsonObject metadata = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+            metadata["prompt"] = "invalid";
+            File.WriteAllText(path, metadata.ToJsonString());
+            Assert.Throws<InvalidDataException>(() => RegressionFamily.Load(path));
+            metadata["prompt"] = "SentenceSimilarity";
+            metadata["text_only"] = false;
+            File.WriteAllText(path, metadata.ToJsonString());
+            Assert.Throws<InvalidDataException>(() => RegressionFamily.Load(path));
+            metadata["text_only"] = true;
             metadata["head_scalars"]!["scale"] = 0.1;
             File.WriteAllText(path, metadata.ToJsonString());
             Assert.Throws<InvalidDataException>(() => RegressionFamily.Load(path));

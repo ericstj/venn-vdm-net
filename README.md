@@ -46,7 +46,7 @@ Currently implemented:
 - In-memory index registration, indexed geometric and nearest-reference Decisions, and inline or streamed
   generic-head IndexApply questions over HTTP, including reusable prewarmed questions.
 - Tagged nearest-outcome Decisions backed by registered application-owned stores.
-- Score and IndexApply Decisions using persisted regression families with the default text prompt.
+- Score and IndexApply Decisions using persisted regression families, including text-derived inputs and reader prompts.
 
 This is not yet a complete port. The HTTP host exposes health, standard text decisions, calibration registration,
 generic-head index streaming and outcome batches; other HTTP media,

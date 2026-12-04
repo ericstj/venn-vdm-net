@@ -54,25 +54,27 @@ public class ReaderTests
         string? path = Environment.GetEnvironmentVariable("VENN_READER_MODEL_DIR");
         Skip.If(string.IsNullOrEmpty(path), "Set VENN_READER_MODEL_DIR to the ONNX model directory to run the reader test.");
         using JsonDocument oracle = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "reader_oracle.json")));
+        using var reader = EmbeddingGemmaReader.Load(path!);
         foreach (JsonElement row in oracle.RootElement.GetProperty("embeddings").EnumerateArray())
         {
             EmbeddingPrompt prompt = Enum.Parse<EmbeddingPrompt>(row.GetProperty("prompt").GetString()!);
-            using var reader = EmbeddingGemmaReader.Load(path!, prompt);
             string text = row.GetProperty("text").GetString()!;
-            float[] vector = reader.Encode(text);
+            float[] vector = reader.EncodeBatch([text], prompt)[0];
             float[] expected = row.GetProperty("vector").EnumerateArray().Select(e => e.GetSingle()).ToArray();
             Assert.Equal(expected.Length, vector.Length);
             for (int i = 0; i < vector.Length; i++)
                 Assert.True(Math.Abs(expected[i] - vector[i]) < 2e-5, $"{prompt}, index {i}: expected {expected[i]}, got {vector[i]}");
-            IEmbeddingGenerator<string, Embedding<float>> generator = reader;
-            var result = await generator.GenerateAsync([text]);
-            Assert.Equal(vector, result[0].Vector.ToArray());
-            using var cancelled = new CancellationTokenSource();
-            cancelled.Cancel();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await generator.GenerateAsync([], cancellationToken: cancelled.Token));
+            if (prompt == EmbeddingPrompt.Classification)
+            {
+                IEmbeddingGenerator<string, Embedding<float>> generator = reader;
+                var result = await generator.GenerateAsync([text]);
+                Assert.Equal(vector, result[0].Vector.ToArray());
+                using var cancelled = new CancellationTokenSource();
+                cancelled.Cancel();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await generator.GenerateAsync([], cancellationToken: cancelled.Token));
+            }
         }
-        using var classificationReader = EmbeddingGemmaReader.Load(path!, EmbeddingPrompt.Classification);
-        var service = new VennTextService(VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1")), classificationReader);
+        var service = new VennTextService(VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1")), reader);
         using JsonDocument decisionOracle = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "text_decision_oracle.json")));
         JsonElement request = decisionOracle.RootElement.GetProperty("request"), expectedDecision = decisionOracle.RootElement.GetProperty("answer");
         VennTextOption[] options = request.GetProperty("options").EnumerateArray().Select(item =>

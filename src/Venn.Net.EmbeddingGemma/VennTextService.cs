@@ -17,6 +17,10 @@ public sealed class VennTextService
     }
 
     internal VennModel Model => _model;
+    internal bool SupportsPromptEmbeddings => _embeddings is EmbeddingGemmaReader;
+
+    internal Task<float[][]> EmbedBatchAsync(IReadOnlyList<string> texts, EmbeddingPrompt prompt, CancellationToken cancellationToken)
+        => Task.FromResult(((EmbeddingGemmaReader)_embeddings).EncodeBatch(texts, prompt, cancellationToken));
 
     /// <summary>Embed a batch of texts with the classification reader used by this service.</summary>
     public Task<float[][]> EmbedBatchAsync(IReadOnlyList<string> texts, CancellationToken cancellationToken = default)
