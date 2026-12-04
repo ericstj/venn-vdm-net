@@ -40,5 +40,8 @@ if (options.Command == "mcp")
 VennModel model = VennModel.Load(options.ModelDirectory);
 using EmbeddingGemmaReader reader = EmbeddingGemmaReader.Load(options.ReaderDirectory);
 var textService = new VennTextService(model, reader);
-WebApplication app = VennServer.CreateApp(new VennDecisionsApi(textService), options.BindUrl);
+string stateDirectory = Environment.GetEnvironmentVariable("VENN_NET_HOME") ??
+    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Venn.Net");
+var calibrations = new CalibrationRegistry(Path.Combine(stateDirectory, "calibrations.json"));
+WebApplication app = VennServer.CreateApp(new VennDecisionsApi(textService, calibrations), options.BindUrl);
 await app.RunAsync();

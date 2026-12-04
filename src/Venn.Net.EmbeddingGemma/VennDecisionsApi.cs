@@ -15,18 +15,36 @@ public sealed class VennDecisionsApi
     /// <summary>Create an API translator with a batch text embedder.</summary>
     public VennDecisionsApi(VennModel model,
         Func<IReadOnlyList<string>, CancellationToken, Task<float[][]>> embed)
+        : this(model, embed, null)
+    {
+    }
+
+    /// <summary>Create an API translator with an optional persistent calibration registry.</summary>
+    public VennDecisionsApi(VennModel model,
+        Func<IReadOnlyList<string>, CancellationToken, Task<float[][]>> embed, CalibrationRegistry? calibrations)
     {
         _model = model ?? throw new ArgumentNullException(nameof(model));
         _embed = embed ?? throw new ArgumentNullException(nameof(embed));
+        Calibrations = calibrations;
     }
 
     /// <summary>Create an API translator using a text service's model and batch embedder.</summary>
     public VennDecisionsApi(VennTextService textService)
+        : this(textService, null)
+    {
+    }
+
+    /// <summary>Create an API translator using a text service and an optional calibration registry.</summary>
+    public VennDecisionsApi(VennTextService textService, CalibrationRegistry? calibrations)
     {
         ArgumentNullException.ThrowIfNull(textService);
         _model = textService.Model;
         _embed = textService.EmbedBatchAsync;
+        Calibrations = calibrations;
     }
+
+    /// <summary>The registry used to resolve family-specific temperatures, if configured.</summary>
+    public CalibrationRegistry? Calibrations { get; }
 
     /// <summary>Translate and answer a standard text Decisions API request.</summary>
     public async Task<JsonObject> DecideAsync(JsonObject request, bool returnVector = false,
@@ -50,7 +68,7 @@ public sealed class VennDecisionsApi
         foreach ((string name, JsonNode? node) in questionObjects)
         {
             if (node is not JsonObject question) throw Error("question_shape", "Each question must be an object");
-            mapped.Add(ParseQuestion(name, question, texts));
+            mapped.Add(ParseQuestion(name, question, texts, Calibrations is not null));
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -67,7 +85,14 @@ public sealed class VennDecisionsApi
             VennOption[] options = question.Criteria.Select((criterion, index) =>
                 new VennOption($"option-{index}", vectors[criterion.TextIndex])).ToArray();
             PreparedQuestion prepared = _model.Prepare(vectors[question.InstructionsIndex], options);
-            answers[question.Name] = Answer(question, prepared, stateVector);
+            double? temperature = question.Family is not null && Calibrations is not null
+                ? Calibrations.GetTemperature(question.Family, question.Kind switch
+                {
+                    "choice" => "Choice",
+                    "score" => "Score",
+                    _ => "Noul",
+                }, prepared.CalibrationTemperature) : null;
+            answers[question.Name] = Answer(question, prepared, stateVector, temperature);
         }
 
         var venn = new JsonObject
@@ -90,12 +115,15 @@ public sealed class VennDecisionsApi
         };
     }
 
-    private static MappedQuestion ParseQuestion(string name, JsonObject question, List<string> texts)
+    private static MappedQuestion ParseQuestion(string name, JsonObject question, List<string> texts, bool allowFamily)
     {
         string? kind = ReadString(question["type"]);
         if (kind is not ("choice" or "score" or "noul"))
             throw Error("question_type", "Use choice, score or noul");
-        if (HasValue(question["family"])) throw Error("family_unsupported", "Registered families are not available in this API");
+        string? family = ReadString(question["family"]);
+        if (HasValue(question["family"]) && (string.IsNullOrWhiteSpace(family) || !allowFamily))
+            throw Error("family_unsupported", "A calibration registry is required for named families");
+        if (string.IsNullOrEmpty(family)) family = null;
         string instructions = ReadQuestionText(question["instructions"], "Instructions are required", "instructions");
         var criteria = new List<MappedCriterion>();
         string[] labels;
@@ -113,7 +141,7 @@ public sealed class VennDecisionsApi
                 legend[label] = scoreCriteria[i]?.DeepClone();
             }
             labels = criteria.Select(item => item.Label).ToArray();
-            return new MappedQuestion(name, kind, AddText(instructions, texts), labels, criteria.ToArray(), false, legend);
+            return new MappedQuestion(name, kind, AddText(instructions, texts), labels, criteria.ToArray(), false, legend, family);
         }
         else
         {
@@ -141,16 +169,16 @@ public sealed class VennDecisionsApi
             labels = criteria.Select(item => item.Label).ToArray();
         }
         return new MappedQuestion(name, kind, AddText(instructions, texts), labels, criteria.ToArray(), hasNull,
-            question["criteria"]?.DeepClone());
+            question["criteria"]?.DeepClone(), family);
     }
 
-    private static JsonObject Answer(MappedQuestion question, PreparedQuestion prepared, float[] state)
+    private static JsonObject Answer(MappedQuestion question, PreparedQuestion prepared, float[] state, double? temperature)
     {
         DecisionResult decision = question.Kind switch
         {
-            "choice" => prepared.Choice(state),
-            "score" => prepared.Score(state).Decision,
-            _ => prepared.Noul(state),
+            "choice" => prepared.Choice(state, temperature: temperature),
+            "score" => prepared.Score(state, temperature: temperature).Decision,
+            _ => prepared.Noul(state, temperature: temperature),
         };
         var probabilities = new double[question.Criteria.Length];
         for (int i = 0; i < probabilities.Length; i++) probabilities[i] = decision.Probabilities[$"option-{i}"];
@@ -331,7 +359,7 @@ public sealed class VennDecisionsApi
 
     private sealed record MappedCriterion(string Label, int TextIndex);
     private sealed record MappedQuestion(string Name, string Kind, int InstructionsIndex, string[] Labels,
-        MappedCriterion[] Criteria, bool HasNull, JsonNode? CriteriaJson)
+        MappedCriterion[] Criteria, bool HasNull, JsonNode? CriteriaJson, string? Family)
     {
         public string? NullLabel => CriteriaJson is JsonObject criteria
             ? criteria.FirstOrDefault(pair => pair.Value is null).Key : null;

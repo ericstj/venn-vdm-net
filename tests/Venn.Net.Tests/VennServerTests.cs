@@ -50,6 +50,80 @@ public class VennServerTests
     }
 
     [Fact]
+    public async Task RegistersAppliesAndDeletesCalibrationOverHttp()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "venn-http-calibration-" + Guid.NewGuid().ToString("N"));
+        string path = Path.Combine(directory, "calibrations.json");
+        VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));
+        var registry = new CalibrationRegistry(path);
+        var api = new VennDecisionsApi(model, (texts, _) => Task.FromResult(texts.Select(VectorFor).ToArray()), registry);
+        await using WebApplication app = VennServer.CreateApp(api, "http://127.0.0.1:0");
+        await app.StartAsync();
+        try
+        {
+            string address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+            using var http = new HttpClient { BaseAddress = new Uri(address) };
+            var client = new VennClient(http, address);
+            JsonObject questions = new()
+            {
+                ["route"] = new JsonObject
+                {
+                    ["type"] = "choice",
+                    ["family"] = "routing",
+                    ["instructions"] = "Choose a route",
+                    ["criteria"] = new JsonObject { ["account"] = "Account access", ["billing"] = "Payment question" },
+                },
+                ["rating"] = new JsonObject
+                {
+                    ["type"] = "score",
+                    ["family"] = "routing",
+                    ["instructions"] = "Choose a route",
+                    ["criteria"] = new JsonArray("Account access", "Payment question"),
+                },
+            };
+            async Task<JsonNode> Answers() => (await client.DecideAsync("Account access", questions.DeepClone().AsObject()))["answers"]!;
+
+            JsonNode original = await Answers();
+            double originalConfidence = original["route"]!["confidence"]!.GetValue<double>();
+            double originalScore = original["rating"]!["score"]!.GetValue<double>();
+            float[][] logits = Enumerable.Range(0, 240).Select(i => new[] { 4f, -4f, 0f }).ToArray();
+            int[] targets = Enumerable.Repeat(1, logits.Length).ToArray();
+            using HttpResponseMessage response = await http.PutAsJsonAsync("/calibrations/routing", new { logits, targets });
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            JsonObject body = (await JsonNode.ParseAsync(await response.Content.ReadAsStreamAsync()))!.AsObject();
+            double temperature = body["temperature"]!.GetValue<double>();
+            Assert.Equal(temperature, new CalibrationRegistry(path).GetTemperature("routing"));
+            JsonNode calibrated = await Answers();
+            Assert.NotEqual(originalConfidence, calibrated["route"]!["confidence"]!.GetValue<double>());
+            Assert.Equal(originalScore, calibrated["rating"]!["score"]!.GetValue<double>());
+            using HttpResponseMessage scoreResponse = await http.PutAsJsonAsync("/calibrations/routing", new { logits, targets, type = "Score" });
+            Assert.Equal(HttpStatusCode.OK, scoreResponse.StatusCode);
+            Assert.NotEqual(originalScore, (await Answers())["rating"]!["score"]!.GetValue<double>());
+
+            using HttpResponseMessage invalid = await http.PutAsJsonAsync("/calibrations/routing", new { logits, targets = Enumerable.Repeat(0.5, 240) });
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+            Assert.Contains("calibration_labels", await invalid.Content.ReadAsStringAsync());
+            Assert.Equal(temperature, registry.GetTemperature("routing"));
+            using HttpResponseMessage small = await http.PutAsJsonAsync("/calibrations/routing", new { logits = logits[..10], targets = targets[..10] });
+            Assert.Contains("calibration_size", await small.Content.ReadAsStringAsync());
+
+            using HttpResponseMessage delete = await http.DeleteAsync("/calibrations/routing");
+            Assert.Equal(HttpStatusCode.OK, delete.StatusCode);
+            JsonNode choiceDeleted = await Answers();
+            Assert.Equal(originalConfidence, choiceDeleted["route"]!["confidence"]!.GetValue<double>());
+            Assert.NotEqual(originalScore, choiceDeleted["rating"]!["score"]!.GetValue<double>());
+            using HttpResponseMessage deleteScore = await http.DeleteAsync("/calibrations/routing?type=Score");
+            Assert.Equal(HttpStatusCode.OK, deleteScore.StatusCode);
+            Assert.Empty(new CalibrationRegistry(path).Temperatures);
+            Assert.Equal(originalScore, (await Answers())["rating"]!["score"]!.GetValue<double>());
+        }
+        finally
+        {
+            await app.StopAsync();
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+    [Fact]
     public async Task ReturnsStructuredContractErrors()
     {
         VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));

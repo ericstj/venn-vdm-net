@@ -104,6 +104,21 @@ public static class VennServer
                 await WriteError(context, error.Code, error.Message, error.Status);
             }
         });
+        if (api.Calibrations is { } calibrations)
+        {
+            app.MapPut("/calibrations/{family}", (HttpContext context, string family) => Calibrate(context, calibrations, family));
+            app.MapDelete("/calibrations/{family}", async (HttpContext context, string family) =>
+            {
+                string kind = context.Request.Query.TryGetValue("type", out var value) ? value.ToString() : "Choice";
+                if (string.IsNullOrWhiteSpace(family) || string.IsNullOrWhiteSpace(kind))
+                {
+                    await WriteError(context, "calibration_labels", "Family and type must not be empty", 400);
+                    return;
+                }
+                calibrations.Delete(family, kind);
+                await context.Response.WriteAsJsonAsync(new { deleted = true }, context.RequestAborted);
+            });
+        }
         outcomeApi ??= new VennOutcomeApi();
         app.MapPost("/decide-batch", async (HttpContext context) =>
         {
@@ -149,6 +164,50 @@ public static class VennServer
             }
         });
         return app;
+    }
+
+    private static async Task Calibrate(HttpContext context, CalibrationRegistry registry, string family)
+    {
+        JsonObject? request;
+        try
+        {
+            request = await JsonNode.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            await WriteError(context, "request_json", "Invalid JSON", 400);
+            return;
+        }
+        catch (BadHttpRequestException error) when (error.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        {
+            await WriteError(context, "request_size", "Request exceeds 8MB", 413);
+            return;
+        }
+        if (request is null || !request.ContainsKey("logits") || !request.ContainsKey("targets"))
+        {
+            await WriteError(context, "calibration_fields", "Provide logits and targets", 400);
+            return;
+        }
+        if (request["logits"] is not JsonArray logits || request["targets"] is not JsonArray targets ||
+            logits.Count is < 200 or > 10000 || targets.Count != logits.Count)
+        {
+            await WriteError(context, "calibration_size", "Register 200..10000 labeled logits", 400);
+            return;
+        }
+        try
+        {
+            string kind = request["type"] is null ? "Choice" : request["type"]!.GetValue<string>();
+            float[][] values = logits.Deserialize<float[][]>()!;
+            double[] labels = targets.Deserialize<double[]>()!;
+            if (labels.Any(value => !double.IsFinite(value) || value != Math.Truncate(value) || value < 0 || value > int.MaxValue))
+                throw new ArgumentException("Invalid calibration labels or logits");
+            double temperature = registry.Fit(family, values, labels.Select(value => (int)value).ToArray(), kind);
+            await context.Response.WriteAsJsonAsync(new { temperature }, context.RequestAborted);
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException or ArgumentException)
+        {
+            await WriteError(context, "calibration_labels", "Invalid calibration labels or logits", 400);
+        }
     }
 
     private static async Task DecideImageBatch(HttpContext context, VennOutcomeApi api,
