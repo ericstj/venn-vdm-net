@@ -124,6 +124,23 @@ public class VennServerTests
             });
             Assert.Equal("Venn", result["provider"]!.GetValue<string>());
             Assert.Equal("choice", result["answers"]!["route"]!["type"]!.GetValue<string>());
+
+            float[][] points = Enumerable.Repeat(VectorFor("cluster"), 7).Append(VectorFor("outlier")).ToArray();
+            var state = new JsonObject
+            {
+                ["vectors"] = new JsonArray(points.Select(point => (JsonNode?)new JsonArray(point.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray())).ToArray()),
+            };
+            JsonObject geometric = await client.DecideAsync(state, new JsonObject
+            {
+                ["odd"] = new JsonObject { ["type"] = "set_membership", ["method"] = "knn5" },
+            });
+            Assert.Equal(7, geometric["answers"]!["odd"]!["answer"]!.GetValue<int>());
+            JsonObject shift = await client.DecideAsync(state.DeepClone().AsObject(), new JsonObject
+            {
+                ["shift"] = new JsonObject { ["type"] = "population_shift", ["batch_b"] = state["vectors"]!.DeepClone() },
+            });
+            Assert.False(shift["answers"]!["shift"]!["shifted"]!.GetValue<bool>());
+            Assert.False(shift["answers"]!["shift"]!["p_value_is_posterior"]!.GetValue<bool>());
         }
         finally
         {

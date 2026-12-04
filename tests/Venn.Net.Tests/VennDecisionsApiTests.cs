@@ -7,6 +7,112 @@ namespace VennNetTests;
 public class VennDecisionsApiTests
 {
     [Fact]
+    public async Task AnswersVectorSetMembershipAndOddOneOutQuestions()
+    {
+        int calls = 0;
+        VennDecisionsApi api = CreateApi((texts, _) =>
+        {
+            calls++;
+            return Task.FromResult(texts.Select(VectorFor).ToArray());
+        });
+        float[] center = VectorFor("center");
+        float[] other = VectorFor("other");
+        float[][] population = Enumerable.Range(0, 7).Select(i =>
+        {
+            float[] vector = (float[])center.Clone();
+            vector[i] += 0.001f * (i + 1);
+            return vector;
+        }).Append(other).ToArray();
+        JsonArray Vector(float[] values) => new(values.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray());
+        JsonArray Matrix(IEnumerable<float[]> values) => new(values.Select(value => (JsonNode?)Vector(value)).ToArray());
+        var request = new JsonObject
+        {
+            ["model"] = "venn-1",
+            ["state"] = new JsonObject { ["vectors"] = Matrix(population) },
+            ["questions"] = new JsonObject
+            {
+                ["centroid"] = new JsonObject { ["type"] = "set_membership" },
+                ["density"] = new JsonObject { ["type"] = "set_membership", ["method"] = "knn5", ["outliers"] = 2 },
+            },
+        };
+        JsonObject response = await api.DecideAsync(request, returnVector: true);
+        Assert.Equal(0, calls);
+        Assert.Equal(8, response["venn"]!["vector"]!.AsArray().Count);
+        Assert.Equal(7, response["answers"]!["centroid"]!["answer"]!.GetValue<int>());
+        Assert.Equal(7, response["answers"]!["density"]!["answer"]![0]!.GetValue<int>());
+        Assert.InRange(response["answers"]!["centroid"]!["confidence"]!.GetValue<double>(), 0.503303, 0.503324);
+        Assert.InRange(response["answers"]!["density"]!["distances"]![7]!.GetValue<double>(), 2.00002, 2.00003);
+        Assert.Null(response["answers"]!["density"]!["confidence"]);
+
+        request["state"] = new JsonObject { ["vector"] = Vector(center) };
+        request["questions"] = new JsonObject
+        {
+            ["inside"] = new JsonObject { ["type"] = "set_membership", ["set"] = Matrix(population[..7]) },
+            ["choice"] = new JsonObject { ["type"] = "choice", ["instructions"] = "Pick", ["criteria"] = new JsonObject { ["a"] = "first", ["b"] = "second" } },
+        };
+        JsonObject mixed = await api.DecideAsync(request);
+        Assert.True(mixed["answers"]!["inside"]!["answer"]!.GetValue<bool>());
+        Assert.InRange(mixed["answers"]!["inside"]!["reference_cutoff"]!.GetValue<double>(), 0.00004, 0.000045);
+        Assert.Equal("choice", mixed["answers"]!["choice"]!["type"]!.GetValue<string>());
+        Assert.Equal(1, calls);
+        request["questions"]!["inside"]!["threshold"] = 0.5;
+        VennDecisionApiException threshold = await Assert.ThrowsAsync<VennDecisionApiException>(() => api.DecideAsync(request));
+        Assert.Equal("threshold", threshold.Code);
+
+        request["state"] = new JsonObject { ["vectors"] = Matrix(population) };
+        request["questions"] = new JsonObject { ["q"] = new JsonObject { ["type"] = "set_membership", ["method"] = "knn5", ["outliers"] = true } };
+        VennDecisionApiException invalid = await Assert.ThrowsAsync<VennDecisionApiException>(() => api.DecideAsync(request));
+        Assert.Equal("set_input", invalid.Code);
+    }
+
+    [Fact]
+    public async Task AnswersPopulationShiftUsingUpstreamPermutationProtocol()
+    {
+        VennDecisionsApi api = CreateApi((_, _) => throw new InvalidOperationException("Vector input must not embed."));
+        float[][] Population(string label, float scale) => Enumerable.Range(0, 8).Select(i =>
+        {
+            float[] vector = VectorFor(label);
+            vector[i] = scale * (i + 1);
+            return vector;
+        }).ToArray();
+        JsonArray Matrix(IEnumerable<float[]> rows) => new(rows.Select(row =>
+            (JsonNode?)new JsonArray(row.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray())).ToArray());
+        var request = new JsonObject
+        {
+            ["model"] = "venn-1",
+            ["state"] = new JsonObject { ["vectors"] = Matrix(Population("center", 0.01f)) },
+            ["questions"] = new JsonObject
+            {
+                ["shift"] = new JsonObject { ["type"] = "population_shift", ["batch_b"] = Matrix(Population("other", 0.015f)) },
+            },
+        };
+        JsonNode answer = (await api.DecideAsync(request))["answers"]!["shift"]!;
+        Assert.True(answer["answer"]!.GetValue<bool>());
+        Assert.Equal(0.004975124378109453, answer["p_value"]!.GetValue<double>(), 12);
+        Assert.Equal(1.1223641869992083, answer["effect_size"]!.GetValue<double>(), 6);
+        Assert.False(answer["p_value_is_posterior"]!.GetValue<bool>());
+        float[][] OverlappingPopulation(float offset) => Enumerable.Range(0, 8).Select(i =>
+        {
+            float[] vector = VectorFor("center");
+            vector[0] = 0.1f * i + offset;
+            return vector;
+        }).ToArray();
+        request["state"]!["vectors"] = Matrix(OverlappingPopulation(0));
+        request["questions"]!["shift"]!["batch_b"] = Matrix(OverlappingPopulation(0.15f));
+        answer = (await api.DecideAsync(request))["answers"]!["shift"]!;
+        Assert.False(answer["shifted"]!.GetValue<bool>());
+        Assert.Equal(0.23383084577114427, answer["p_value"]!.GetValue<double>(), 12);
+        Assert.Equal(0.13856806795478913, answer["effect_size"]!.GetValue<double>(), 6);
+        request["questions"]!["shift"]!["bandwidth"] = 0;
+        VennDecisionApiException invalid = await Assert.ThrowsAsync<VennDecisionApiException>(() => api.DecideAsync(request));
+        Assert.Equal("population_input", invalid.Code);
+        request["questions"]!["shift"]!.AsObject().Remove("bandwidth");
+        request["questions"]!["shift"]!["batch_b"] = Matrix(OverlappingPopulation(0).Take(1));
+        invalid = await Assert.ThrowsAsync<VennDecisionApiException>(() => api.DecideAsync(request));
+        Assert.Equal("population_input", invalid.Code);
+    }
+
+    [Fact]
     public async Task MapsChoiceScoreAndNoulRequestsToDecisionsResponses()
     {
         int embedCalls = 0;

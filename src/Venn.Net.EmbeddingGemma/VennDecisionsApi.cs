@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 namespace VennNet;
 
 /// <summary>Translates text-based Decisions API requests into native Venn questions.</summary>
-/// <remarks>This first API surface supports the standard choice, score and noul question types.</remarks>
+/// <remarks>Supports standard questions and vector-based geometric extensions.</remarks>
 public sealed class VennDecisionsApi
 {
     private static readonly JsonSerializerOptions TextOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -65,14 +65,17 @@ public sealed class VennDecisionsApi
             throw Error("question_name", "Question names must be nonempty strings");
 
         float[]? stateVector = TryVectorState(request["state"]);
+        float[][]? stateVectors = TryVectorStates(request["state"]);
         int stateIndex = -1;
         var texts = new List<string>();
-        if (stateVector is null) stateIndex = AddText(StateText(request["state"]), texts);
-        var mapped = new List<MappedQuestion>(questionObjects.Count);
+        if (stateVector is null && stateVectors is null) stateIndex = AddText(StateText(request["state"]), texts);
+        var mapped = new Dictionary<string, MappedQuestion>(StringComparer.Ordinal);
         foreach ((string name, JsonNode? node) in questionObjects)
         {
             if (node is not JsonObject question) throw Error("question_shape", "Each question must be an object");
-            mapped.Add(ParseQuestion(name, question, texts, Calibrations is not null));
+            if (ReadString(question["type"]) is "set_membership" or "population_shift") continue;
+            if (stateVectors is not null) throw Error("unsupported_input", "Standard questions answer one state");
+            mapped.Add(name, ParseQuestion(name, question, texts, Calibrations is not null));
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -80,12 +83,22 @@ public sealed class VennDecisionsApi
         if (vectors is null || vectors.Length != texts.Count || vectors.Any(vector => vector is null ||
             vector.Length != VennModel.Dimensions || vector.Any(value => !float.IsFinite(value)) || NormSquared(vector) <= 1e-24))
             throw new InvalidDataException("The embedding generator returned invalid venn-1 vectors.");
-        stateVector ??= vectors[stateIndex];
-        Normalize(stateVector);
+        if (stateVectors is null)
+        {
+            stateVector ??= vectors[stateIndex];
+            Normalize(stateVector);
+        }
 
         var answers = new JsonObject();
-        foreach (MappedQuestion question in mapped)
+        foreach ((string name, JsonNode? node) in questionObjects)
         {
+            if (!mapped.TryGetValue(name, out MappedQuestion? question))
+            {
+                JsonObject extension = (JsonObject)node!;
+                answers[name] = ReadString(extension["type"]) == "set_membership"
+                    ? Membership(extension, stateVector, stateVectors) : Shift(extension, stateVectors);
+                continue;
+            }
             VennOption[] options = question.Criteria.Select((criterion, index) =>
                 new VennOption($"option-{index}", vectors[criterion.TextIndex])).ToArray();
             PreparedQuestion prepared = _model.Prepare(vectors[question.InstructionsIndex], options);
@@ -96,7 +109,7 @@ public sealed class VennDecisionsApi
                     "score" => "Score",
                     _ => "Noul",
                 }, prepared.CalibrationTemperature) : null;
-            answers[question.Name] = Answer(question, prepared, stateVector, temperature);
+            answers[question.Name] = Answer(question, prepared, stateVector!, temperature);
         }
 
         var venn = new JsonObject
@@ -107,7 +120,8 @@ public sealed class VennDecisionsApi
             ["vector_tag"] = VectorTag.Text.ToJsonObject(),
             ["usage_note"] = "Local inference; token accounting is not instrumented",
         };
-        if (returnVector) venn["vector"] = FloatArray(stateVector);
+        if (returnVector) venn["vector"] = stateVectors is null ? FloatArray(stateVector!) :
+            new JsonArray(stateVectors.Select(vector => (JsonNode?)FloatArray(vector)).ToArray());
         return new JsonObject
         {
             ["id"] = "venn-" + Guid.NewGuid().ToString("N"),
@@ -236,18 +250,143 @@ public sealed class VennDecisionsApi
     private static float[]? TryVectorState(JsonNode? state)
     {
         if (state is not JsonObject obj || !obj.ContainsKey("vector")) return null;
-        if (obj["vector"] is not JsonArray values) throw Error("decision_state", "Provide a finite 768-dimensional vector");
+        if (obj.ContainsKey("vectors")) throw Error("decision_state", "Provide one kind of state");
         CheckProfile(obj);
+        return ReadVector(obj["vector"], "decision_state");
+    }
+
+    private static float[][]? TryVectorStates(JsonNode? state)
+    {
+        if (state is not JsonObject obj || !obj.ContainsKey("vectors")) return null;
+        CheckProfile(obj);
+        return ReadVectors(obj["vectors"], "decision_state");
+    }
+
+    private static float[][] ReadVectors(JsonNode? node, string code)
+    {
+        if (node is JsonObject obj)
+        {
+            CheckProfile(obj);
+            node = obj["vectors"];
+        }
+        if (node is not JsonArray array || array.Count is < 1 or > 512)
+            throw Error(code, "Provide 1..512 finite vectors");
+        return array.Select(value => ReadVector(value, code)).ToArray();
+    }
+
+    private static float[] ReadVector(JsonNode? node, string code)
+    {
+        if (node is not JsonArray values) throw Error(code, "Provide a finite 768-dimensional vector");
         var vector = new float[values.Count];
         for (int i = 0; i < vector.Length; i++)
         {
             if (values[i] is not JsonValue json || !TryNumber(json, out double value) ||
                 !double.IsFinite(value) || !float.IsFinite(vector[i] = (float)value))
-                throw Error("decision_state", "Provide a finite 768-dimensional vector");
+                throw Error(code, "Provide a finite 768-dimensional vector");
         }
-        if (vector.Length != VennModel.Dimensions) throw Error("decision_state", "Provide a finite 768-dimensional vector");
-        if (NormSquared(vector) <= 1e-24) throw Error("decision_state", "State vectors must be nonzero");
+        if (vector.Length != VennModel.Dimensions) throw Error(code, "Provide a finite 768-dimensional vector");
+        if (NormSquared(vector) <= 1e-24) throw Error(code, "Vectors must be nonzero");
         return vector;
+    }
+
+    private static JsonObject Membership(JsonObject question, float[]? state, float[][]? states)
+    {
+        double? threshold = ReadThreshold(question);
+        if (question.ContainsKey("set") || question.ContainsKey("members"))
+        {
+            if (state is null || states is not null) throw Error("set_input", "Provide candidate and members");
+            if (threshold is not null) throw Error("threshold", "Geometric membership has no probability threshold");
+            float[][] members = ReadVectors(question.ContainsKey("set") ? question["set"] : question["members"], "set_input");
+            if (members.Length < 2) throw Error("set_input", "Membership needs at least two members");
+            SetMembershipResult result = GeometricDecisions.SetMembership(state, members);
+            return new JsonObject
+            {
+                ["type"] = "set_membership",
+                ["answer"] = result.IsMember,
+                ["distance"] = result.Distance,
+                ["reference_cutoff"] = result.ReferenceCutoff,
+                ["probabilities"] = null,
+                ["confidence"] = null,
+                ["calibrated"] = false,
+                ["experimental"] = true,
+                ["scope"] = "geometric k-NN density; not a posterior",
+            };
+        }
+
+        if (states is null || states.Length < 2) throw Error("set_input", "Odd-one-out requires multiple vectors");
+        string? method = question.ContainsKey("method") ? ReadString(question["method"]) : "centroid";
+        if (method == "knn5")
+        {
+            if (threshold is not null) throw Error("threshold", "Density ranking has no probability threshold");
+            int count = 1;
+            if (question.ContainsKey("outliers") && (question["outliers"] is not JsonValue json || !json.TryGetValue(out count)))
+                throw Error("set_input", "Outlier count must be in 1..row_count-1");
+            if (count < 1 || count >= states.Length || states.Length <= 5)
+                throw Error("set_input", "Outlier count and population size are invalid");
+            KnnOutlierResult result = GeometricDecisions.KnnOutliers(states, count);
+            return new JsonObject
+            {
+                ["type"] = "set_membership",
+                ["answer"] = count == 1 ? JsonValue.Create(result.Indices[0]) :
+                    new JsonArray(result.Indices.Select(index => (JsonNode?)JsonValue.Create(index)).ToArray()),
+                ["distances"] = new JsonArray(result.Distances.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray()),
+                ["probabilities"] = null,
+                ["confidence"] = null,
+                ["calibrated"] = false,
+                ["scope"] = "k-NN density ranking; not a posterior",
+            };
+        }
+        if (method != "centroid") throw Error("set_input", "Use centroid or knn5");
+        OddOneOutResult centroid = GeometricDecisions.CentroidOutliers(states);
+        var probabilities = new JsonObject();
+        for (int i = 0; i < centroid.Probabilities.Count; i++) probabilities[i.ToString(System.Globalization.CultureInfo.InvariantCulture)] = centroid.Probabilities[i];
+        return new JsonObject
+        {
+            ["type"] = "set_membership",
+            ["answer"] = centroid.Indices[0],
+            ["probabilities"] = probabilities,
+            ["confidence"] = centroid.Probabilities.Max(),
+            ["calibrated"] = false,
+            ["distances"] = new JsonArray(centroid.Distances.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray()),
+        };
+    }
+
+    private static JsonObject Shift(JsonObject question, float[][]? states)
+    {
+        ReadThreshold(question);
+        if (states is null || states.Length < 2 || !question.ContainsKey("batch_b"))
+            throw Error("population_input", "Provide two populations");
+        float[][] other = ReadVectors(question["batch_b"], "population_input");
+        if (other.Length < 2) throw Error("population_input", "Provide two populations");
+        double bandwidth = 1;
+        if (question.ContainsKey("bandwidth") && (question["bandwidth"] is not JsonValue json ||
+            !TryNumber(json, out bandwidth) || !double.IsFinite(bandwidth) || bandwidth <= 0))
+            throw Error("population_input", "Bandwidth must be positive and finite");
+        PopulationShiftResult result;
+        try { result = PopulationShift.Test(states, other, bandwidth, permutations: 200); }
+        catch (ArgumentException) { throw Error("population_input", "Invalid population-shift inputs"); }
+        return new JsonObject
+        {
+            ["type"] = "population_shift",
+            ["answer"] = result.Shifted,
+            ["shifted"] = result.Shifted,
+            ["p_value"] = result.PValue,
+            ["effect_size"] = result.EffectSize,
+            ["test"] = result.Test,
+            ["probabilities"] = null,
+            ["confidence"] = null,
+            ["calibrated"] = false,
+            ["p_value_is_posterior"] = false,
+        };
+    }
+
+    private static double? ReadThreshold(JsonObject question)
+    {
+        if (question["threshold"] is not JsonNode node) return null;
+        if (node is not JsonValue json || !TryNumber(json, out double number) ||
+            !double.IsFinite(number) || number < 0 || number > 1)
+            throw Error("threshold", "Threshold must be in [0,1]");
+        return number;
     }
 
     private static double NormSquared(ReadOnlySpan<float> vector)
