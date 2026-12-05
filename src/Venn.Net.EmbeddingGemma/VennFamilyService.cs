@@ -74,6 +74,16 @@ internal sealed class VennFamilyService(string directory)
         }
     }
 
+    internal void Save(LinearChoiceFamily family)
+    {
+        lock (_gate)
+        {
+            family.Save(directory);
+            _regression.TryRemove(family.Name, out _);
+            _choice[family.Name] = new ChoiceFamily(family);
+        }
+    }
+
     internal void Delete(string name)
     {
         lock (_gate)

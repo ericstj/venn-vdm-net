@@ -16,6 +16,7 @@ import torch
 mode, checkout, model_dir, *extra = sys.argv[1:]
 sys.path.insert(0, checkout)
 from venn.server import DecisionService
+from venn.heads.linear_choice import fit_multinomial, logits
 
 
 def service(registry, temporary):
@@ -73,6 +74,14 @@ def verify(registry, case_file):
     payload = json.loads(Path(case_file).read_text(encoding="utf-8"))
     with tempfile.TemporaryDirectory() as tmp:
         judge = service(Path(registry), Path(tmp))
+        if "fit_vectors" in payload:
+            vectors = np.asarray(payload["fit_vectors"], dtype=np.float32)
+            vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
+            weights, bias = fit_multinomial(vectors, payload["fit_targets"], len(payload["options"]), payload["fit_c"])
+            reference = logits(vectors, weights, bias)
+            family = judge.families[payload["name"]]["head"]
+            actual = logits(vectors, family.W.numpy(), family.b.numpy())
+            np.testing.assert_allclose(actual, reference, rtol=2e-4, atol=2e-4)
         options = {option["label"]: option for option in payload["options"]}
         for case in payload["cases"]:
             spec = {"type": "Choice", "family": payload["name"], "instructions_vec": payload["question"],

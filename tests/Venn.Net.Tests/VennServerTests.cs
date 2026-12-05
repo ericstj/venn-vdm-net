@@ -13,6 +13,70 @@ namespace VennNetTests;
 
 public class VennServerTests
 {
+    [Fact]
+    public async Task RegistersLinearChoiceFamilyAndRebindsPrewarmedQuestion()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "venn-family-" + Guid.NewGuid().ToString("N"));
+        VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));
+        var api = new VennDecisionsApi(model, (values, _) => Task.FromResult(values.Select(VectorFor).ToArray()));
+        try
+        {
+            await using WebApplication app = VennServer.CreateApp(api, "http://127.0.0.1:0", null, null, null, directory);
+            await app.StartAsync();
+            try
+            {
+                string address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+                using var http = new HttpClient { BaseAddress = new Uri(address) };
+                string[] labels = ["a", "b"];
+                var options = labels.Select(label => new { label, vector = "option " + label }).ToArray();
+                var examples = Enumerable.Range(0, 16).Select(i => new { state = "sample " + i, label = labels[i % 2] }).ToArray();
+                using HttpResponseMessage prewarm = await http.PostAsJsonAsync("/questions/routing", new
+                {
+                    type = "index_apply",
+                    family = "routing",
+                    instructions = "question",
+                    options = labels.Select(label => new { label, vector = VectorFor("option " + label) }),
+                });
+                Assert.Equal(HttpStatusCode.OK, prewarm.StatusCode);
+                string reference = (await prewarm.Content.ReadFromJsonAsync<JsonObject>())!["question_ref"]!.GetValue<string>();
+                using HttpResponseMessage registration = await http.PutAsJsonAsync("/families/routing", new
+                {
+                    form = "linear",
+                    examples,
+                    options,
+                    instructions_vec = "question",
+                    cv = new { folds = 2 },
+                    split = new { train = Enumerable.Range(0, 8), selection = Enumerable.Range(8, 4), report = Enumerable.Range(12, 4) },
+                    class_weight = new { a = 2.0 },
+                });
+                Assert.Equal(HttpStatusCode.OK, registration.StatusCode);
+                JsonObject report = (await registration.Content.ReadFromJsonAsync<JsonObject>())!;
+                Assert.Equal("selection slice", report["temperature_source"]!.GetValue<string>());
+                LinearChoiceFamily family = LinearChoiceFamily.Load(Directory.GetFiles(directory, "*.json").Single());
+                using HttpResponseMessage index = await http.PostAsJsonAsync("/indexes", new { vectors = new[] { VectorFor("sample 12") }, ids = new[] { "id" } });
+                string handle = (await index.Content.ReadFromJsonAsync<JsonObject>())!["index_ref"]!.GetValue<string>();
+                using HttpResponseMessage stream = await http.PostAsJsonAsync($"/index-apply/{handle}", new { question_ref = reference });
+                Assert.Equal(HttpStatusCode.OK, stream.StatusCode);
+                JsonNode streamed = JsonNode.Parse((await stream.Content.ReadAsStringAsync()).Trim())!;
+                Assert.Equal(family.Decide(VectorFor("sample 12")).Probabilities["a"],
+                    streamed["rows"]![0]!["probabilities"]!["a"]!.GetValue<double>(), 8);
+                var invalid = examples.Select(row => new { state = new { texts = new[] { row.state } }, row.label });
+                using HttpResponseMessage rejected = await http.PutAsJsonAsync("/families/routing", new
+                {
+                    form = "linear",
+                    examples = invalid,
+                    options,
+                    instructions_vec = "question",
+                    cv = new { folds = 2 },
+                });
+                Assert.Equal(HttpStatusCode.UnprocessableEntity, rejected.StatusCode);
+                Assert.Contains("single-vector", await rejected.Content.ReadAsStringAsync());
+            }
+            finally { await app.StopAsync(); }
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

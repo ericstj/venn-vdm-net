@@ -107,6 +107,17 @@ internal sealed class VennIndexService(VennDecisionsApi api, VennFamilyService? 
         }
     }
 
+    internal void SaveFamily(LinearChoiceFamily family)
+    {
+        lock (_familyGate)
+        {
+            var choice = new VennFamilyService.ChoiceFamily(family);
+            foreach (Question question in _questions.Values.Where(question => question.Family == family.Name))
+                _ = choice.Bind(question.Instructions, question.Options);
+            families!.Save(family);
+        }
+    }
+
     internal Task<StreamRequest> PrepareStreamAsync(string handle, JsonObject request, CancellationToken cancellationToken)
         => PrepareStreamAsync(GetIndex(handle), request, false, cancellationToken);
 

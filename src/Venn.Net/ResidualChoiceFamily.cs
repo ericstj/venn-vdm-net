@@ -427,7 +427,7 @@ public sealed class ResidualChoiceFamily
         return mean;
     }
 
-    private static string Hash(float[][] fields)
+    internal static string Hash(float[][] fields)
     {
         byte[] bytes = new byte[fields.Length * D * sizeof(float)];
         for (int f = 0; f < fields.Length; f++)

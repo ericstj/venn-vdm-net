@@ -47,13 +47,12 @@ Currently implemented:
   generic-head IndexApply questions over HTTP, including reusable prewarmed questions.
 - Tagged nearest-outcome Decisions backed by registered application-owned stores.
 - Score and IndexApply Decisions using persisted regression families, including text-derived inputs and reader prompts.
-- HTTP registration and deletion of regression families from examples or registered indexes, and residual Choice families from examples.
+- HTTP registration and deletion of regression families from examples or registered indexes, and linear or residual Choice families from examples.
 - Choice, Score, Noul and inline, streamed or prewarmed IndexApply inference with persisted linear and residual Choice families,
   including multi-field residual states for standard Decisions.
 
-This is not yet a complete port. The HTTP host exposes health, standard text decisions, calibration registration,
-generic-head index streaming and outcome batches; other HTTP media,
-extension/family routes and other CLI commands remain unimplemented. The stdio MCP bridge exposes one `decide` tool. History is
+This is not yet a complete port. Other HTTP media, extension and outcome-family routes and other CLI commands remain
+unimplemented. The stdio MCP bridge exposes one `decide` tool. History is
 in-memory only, and the optional Trasgo-shaped packet stores references rather than event
 payloads.
 The reader uses an ONNX export rather than upstream's PyTorch reader;
@@ -78,9 +77,8 @@ eventually consistent and do not support exact-key overrides. The scan requires 
 filterable string key and is not snapshot isolated. Azure integration has been tested with HTTP
 fixtures, not a live service.
 
-HTTP index and prewarmed-question handles are process-local. Index streaming supports generic-head
-questions with text or pinned text vectors; trained-family streaming and other index extensions are
-not yet implemented.
+HTTP index and prewarmed-question handles are process-local. Index streaming supports generic, Choice-family
+and regression-family questions with text or pinned text vectors; other index extensions remain unimplemented.
 
 The generic head's probabilities are not calibrated for a particular task; see
 [Venn's limitations](https://github.com/markrussinovich/venn-vdm/blob/f10c2c9/docs/limitations.md).
@@ -118,20 +116,19 @@ dotnet run -c Release --project src\Venn.Net.Server
 # Use --model-dir and --reader-dir instead of the environment variables when preferred.
 ```
 
-The host provides `GET /health`, `POST /api/alpha/decisions`, `POST /decide-batch`, and
-`PUT`/`DELETE /calibrations/{family}`. The standalone host stores calibrations in
+The host provides health, Decisions, outcome batches, index and prewarmed-question endpoints, and
+`PUT`/`DELETE` routes for calibrations and trained families. The standalone host stores calibrations in
 `calibrations.json` under `VENN_NET_HOME`, or the user's local application data `Venn.Net`
 directory by default. An embedded host can provide a `CalibrationRegistry` to
-`VennDecisionsApi` to enable these routes. A decision question's `family` selects its
-temperature by question type; the generic head is still used because trained-family
-registration and inference through this API are not implemented. A temperature alone
+`VennDecisionsApi` to enable calibration routes. A decision question's `family` selects a registered
+trained head when available; otherwise it selects the generic head's temperature by question type. A temperature alone
 does not mark an answer calibrated. If no temperature is registered, the generic
 temperature is used.
 Outcome stores are registered by the embedding application, not through HTTP; the standalone
 CLI does not register any stores or load an image reader. JSON requests are limited to
 8 MB; raw image batches are limited to 64 MB. Cross-origin requests are rejected, and
 the host is loopback-only rather than an authorization boundary. Other media and
-extension/family question types are not served.
+extension question types are not served.
 
 ## MCP tool bridge
 

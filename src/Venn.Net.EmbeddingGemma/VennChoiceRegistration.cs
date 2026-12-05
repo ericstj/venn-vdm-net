@@ -11,7 +11,6 @@ internal static class VennChoiceRegistration
         string? form = Text(request["form"]);
         if (request["form"] is not null && form is null || form is not (null or "residual" or "linear"))
             throw Error("family_form", "Choice families use form residual or linear");
-        if (form == "linear") throw Error("family_unsupported", "Linear Choice registration is not yet available");
         if (request["examples"] is not JsonArray examples || request["options"] is not JsonArray options || request["instructions_vec"] is null)
             throw Error("family_fields", "Provide examples, options and instructions_vec");
         if (examples.Count is < 10 or > 100_000) throw Error("family_examples", "Register 10..100000 examples");
@@ -73,6 +72,24 @@ internal static class VennChoiceRegistration
                 Selection = split is null ? null : split["selection"]?.Deserialize<int[]>() ?? [],
                 Report = split is null ? null : split["report"]?.Deserialize<int[]>() ?? [],
             };
+            if (form == "linear")
+            {
+                if (settings.MaxEpochs is < 1 or > 100) throw Error("family_cv", "Use 1..100 max_epochs");
+                var linearSettings = new LinearFamilyOptions
+                {
+                    Seed = settings.Seed,
+                    Folds = settings.Folds,
+                    BalancedClassWeights = settings.BalancedClassWeights,
+                    ClassWeights = settings.ClassWeights,
+                    Train = settings.Train,
+                    Selection = settings.Selection,
+                    Report = settings.Report,
+                };
+                LinearChoiceFamily linear = await Task.Run(() => LinearChoiceFamily.Fit(name, question[0], registered, training, linearSettings), cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                indexes.SaveFamily(linear);
+                return linear.Report;
+            }
             ResidualChoiceFamily family = await Task.Run(() => ResidualChoiceFamily.Fit(api.Model, name, question[0], registered, training, settings), cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             indexes.SaveFamily(family);

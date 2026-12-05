@@ -39,6 +39,10 @@ public sealed class LinearChoiceHead
     /// <param name="sampleWeights">Optional positive per-example loss weights.</param>
     public static LinearChoiceHead Fit(IReadOnlyList<float[]> vectors, IReadOnlyList<int> targets,
         IReadOnlyList<VennOption> options, double c = 1, IReadOnlyList<double>? sampleWeights = null)
+        => FitCore(vectors, targets, options, c, sampleWeights, requireAllClasses: true);
+
+    internal static LinearChoiceHead FitCore(IReadOnlyList<float[]> vectors, IReadOnlyList<int> targets,
+        IReadOnlyList<VennOption> options, double c, IReadOnlyList<double>? sampleWeights, bool requireAllClasses)
     {
         ArgumentNullException.ThrowIfNull(vectors);
         ArgumentNullException.ThrowIfNull(targets);
@@ -89,7 +93,7 @@ public sealed class LinearChoiceHead
             if (!double.IsFinite(weight) || weight <= 0) throw new ArgumentOutOfRangeException(nameof(sampleWeights));
             weights[i] = weight;
         }
-        if (classCounts.Any(count => count == 0)) throw new ArgumentException("Every option needs at least one training example.", nameof(targets));
+        if (requireAllClasses && classCounts.Any(count => count == 0)) throw new ArgumentException("Every option needs at least one training example.", nameof(targets));
 
         (double[] parameters, int iterations) = Minimize(new Problem(x, y, weights, options.Count, dimensions, c));
         var fittedWeights = new double[options.Count, dimensions];

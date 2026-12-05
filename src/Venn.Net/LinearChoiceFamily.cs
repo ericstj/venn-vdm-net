@@ -3,11 +3,31 @@ using System.Text.Json.Nodes;
 
 namespace VennNet;
 
+/// <summary>Training settings for a linear Choice family.</summary>
+public sealed record LinearFamilyOptions
+{
+    /// <summary>Seed for folds and bootstrap draws.</summary>
+    public int Seed { get; init; }
+    /// <summary>Cross-validation folds (2..20).</summary>
+    public int Folds { get; init; } = 5;
+    /// <summary>Weight rows inversely to their label frequency.</summary>
+    public bool BalancedClassWeights { get; init; }
+    /// <summary>Positive per-label loss weights; labels not listed weigh 1.</summary>
+    public IReadOnlyDictionary<string, double>? ClassWeights { get; init; }
+    /// <summary>Optional train rows; rows outside supplied slices are unused.</summary>
+    public IReadOnlyList<int>? Train { get; init; }
+    /// <summary>Optional selection rows used to fit the temperature.</summary>
+    public IReadOnlyList<int>? Selection { get; init; }
+    /// <summary>Optional report rows used for held-out accuracy and ECE.</summary>
+    public IReadOnlyList<int>? Report { get; init; }
+}
+
 /// <summary>A linear Choice family that can be exchanged with the upstream Venn registry.</summary>
 public sealed class LinearChoiceFamily
 {
     private readonly float[] _instructions;
     private readonly IReadOnlyList<string> _labels;
+    private readonly JsonObject _details;
 
     /// <summary>Create an uncalibrated family for the pinned venn-1 reader.</summary>
     public LinearChoiceFamily(string name, LinearChoiceHead head, ReadOnlySpan<float> instructions, double temperature = 1)
@@ -16,7 +36,7 @@ public sealed class LinearChoiceFamily
     }
 
     private LinearChoiceFamily(string name, LinearChoiceHead head, ReadOnlySpan<float> instructions,
-        double temperature, bool calibrated)
+        double temperature, bool calibrated, JsonObject? details = null)
     {
         if (string.IsNullOrEmpty(name) || name.Length > 128)
             throw new ArgumentException("Family names must contain 1..128 characters.", nameof(name));
@@ -31,6 +51,7 @@ public sealed class LinearChoiceFamily
         _labels = Array.AsReadOnly(head.Options.Select(option => option.Label).ToArray());
         Temperature = temperature;
         Calibrated = calibrated;
+        _details = details?.DeepClone().AsObject() ?? new JsonObject();
     }
 
     /// <summary>The registered family name.</summary>
@@ -45,6 +66,34 @@ public sealed class LinearChoiceFamily
     public double Temperature { get; }
     /// <summary>Whether the upstream registration marked this family as calibrated.</summary>
     public bool Calibrated { get; }
+
+    /// <summary>The training report, if the family was registered with training metadata.</summary>
+    public JsonObject Report
+    {
+        get
+        {
+            JsonObject report = _details.DeepClone().AsObject();
+            report.Remove("split_hashes");
+            return report;
+        }
+    }
+
+    /// <summary>Train and calibrate a linear family using grouped or stratified cross-validation.</summary>
+    public static LinearChoiceFamily Fit(string name, ReadOnlySpan<float> instructions, IReadOnlyList<VennOption> options,
+        IReadOnlyList<FamilyExample> examples, LinearFamilyOptions? settings = null)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(examples);
+        if (string.IsNullOrEmpty(name) || name.Length > 128)
+            throw new ArgumentException("Family names must contain 1..128 characters.", nameof(name));
+        float[] question = VectorMath.ValidateAndCopy(instructions, VennModel.Dimensions, nameof(instructions));
+        LinearFamilyTrainer.Result result = LinearFamilyTrainer.Fit(options, examples, settings ?? new LinearFamilyOptions());
+        JsonObject details = result.Report.DeepClone().AsObject();
+        details["split_hashes"] = new JsonArray(result.Parts.Select(part =>
+            (JsonNode)new JsonArray(part.Select(row => (JsonNode)result.Hashes[row]).ToArray())).ToArray());
+        return new LinearChoiceFamily(name, result.Head, question, (double)result.Report["temperature"]!,
+            (bool)result.Report["calibrated"]!, details);
+    }
 
     /// <summary>Score a state as supplied, matching upstream family inference.</summary>
     /// <remarks>Unlike <see cref="LinearChoiceHead.Logits"/>, this does not normalize the state.</remarks>
@@ -77,7 +126,10 @@ public sealed class LinearChoiceFamily
         };
         if (Head.C > 0) metadata["settings"] = new Dictionary<string, double> { ["C"] = Head.C };
         if (Head.Iterations > 0) metadata["dotnet_iterations"] = Head.Iterations;
-        JsonObject node = JsonSerializer.SerializeToNode(metadata)!.AsObject();
+        JsonObject node = _details.DeepClone().AsObject();
+        JsonObject identity = JsonSerializer.SerializeToNode(metadata)!.AsObject();
+        foreach ((string key, JsonNode? value) in identity) node[key] = value?.DeepClone();
+        if (_details["settings"] is not null) node["settings"] = _details["settings"]!.DeepClone();
         return FamilyRegistry.Commit(directory, Name, node, (stem, create) =>
         {
             using FileStream stream = create(stem + ".npz");
@@ -136,7 +188,12 @@ public sealed class LinearChoiceFamily
             var matrix = new double[labels.Length, VennModel.Dimensions];
             flattened.CopyTo(System.Runtime.InteropServices.MemoryMarshal.CreateSpan(ref matrix[0, 0], matrix.Length));
             var head = new LinearChoiceHead(matrix, bias, options, c, iterations);
-            return new LinearChoiceFamily(name, head, instructions, temperature, calibrated);
+            var details = new JsonObject();
+            JsonObject metadata = JsonNode.Parse(root.GetRawText())!.AsObject();
+            foreach ((string key, JsonNode? value) in metadata)
+                if (key is not ("name" or "labels" or "options" or "question" or "fields" or "profile" or "revision" or "weights" or "dotnet_iterations"))
+                    details[key] = value?.DeepClone();
+            return new LinearChoiceFamily(name, head, instructions, temperature, calibrated, details);
         }
         catch (Exception error) when (error is JsonException or KeyNotFoundException or FormatException or
             InvalidOperationException or ArgumentException or OverflowException)

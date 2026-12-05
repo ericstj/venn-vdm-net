@@ -9,6 +9,53 @@ namespace VennNetTests;
 
 public class LinearFamilyTests
 {
+    [Fact]
+    public void TrainsGroupedFamilyWithSelectionAndReportSlices()
+    {
+        string directory = TemporaryDirectory();
+        try
+        {
+            VennOption[] options = [new("account", Vector(1, 0)), new("billing", Vector(0, 1))];
+            FamilyExample[] examples = Enumerable.Range(0, 16).Select(i =>
+                new FamilyExample(options[i % 2].Label, Vector(i % 2 == 0 ? 1 : 0.1f + i * 0.01f,
+                    i % 2 == 0 ? 0.1f + i * 0.01f : 1), i < 8 ? $"{i % 2}-{i / 4}" : $"row-{i}")).ToArray();
+            int[] train = Enumerable.Range(0, 8).ToArray();
+            int[] selection = [8, 9, 10, 11], report = [12, 13, 14, 15];
+            var settings = new LinearFamilyOptions
+            {
+                Seed = 5,
+                Folds = 2,
+                Train = train,
+                Selection = selection,
+                Report = report,
+                ClassWeights = new Dictionary<string, double> { ["account"] = 2 },
+            };
+            LinearChoiceFamily family = LinearChoiceFamily.Fit("grouped", Vector(0.5f, 0.5f), options, examples, settings);
+            JsonObject info = family.Report;
+            Assert.Equal("selection slice", info["temperature_source"]!.GetValue<string>());
+            Assert.Equal("2-fold cross-validation log loss grouped by group_id", info["settings"]!["chosen_by"]!.GetValue<string>());
+            Assert.Equal(new[] { 8, 4, 4 }, info["split_counts"]!.AsArray().Select(value => value!.GetValue<int>()));
+            Assert.Equal(496, info["additional_report_items_needed"]!.GetValue<int>());
+            Assert.False(family.Calibrated);
+            Assert.Equal(5, info["cv_log_loss_by_C"]!.AsObject().Count);
+            LinearChoiceHead expected = LinearChoiceHead.Fit(train.Select(i => examples[i].Vectors[0]).ToArray(),
+                train.Select(i => i % 2).ToArray(), options, family.Head.C, train.Select(i => i % 2 == 0 ? 2d : 1d).ToArray());
+            double[] expectedLogits = expected.Logits(examples[0].Vectors[0]);
+            double[] actualLogits = family.Head.Logits(examples[0].Vectors[0]);
+            for (int i = 0; i < expectedLogits.Length; i++) AssertClose(expectedLogits[i], actualLogits[i]);
+            string path = family.Save(directory);
+            LinearChoiceFamily loaded = LinearChoiceFamily.Load(path);
+            Assert.Equal(family.Temperature, loaded.Temperature);
+            Assert.Equal(family.Logits(examples[12].Vectors[0]), loaded.Logits(examples[12].Vectors[0]));
+            Assert.Equal("selection slice", loaded.Report["temperature_source"]!.GetValue<string>());
+            Assert.Throws<ArgumentException>(() => LinearChoiceFamily.Fit("grouped", Vector(1, 1), options, examples,
+                settings with { Train = [0, 1, 4, 5], Selection = [2, 3], Report = [] }));
+            Assert.Throws<ArgumentException>(() => LinearChoiceFamily.Fit("fields", Vector(1, 1), options,
+                examples.Select(example => new FamilyExample(example.Label, new[] { example.Vectors[0] })).ToArray()));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -114,7 +161,11 @@ public class LinearFamilyTests
         string directory = TemporaryDirectory();
         try
         {
-            LinearChoiceFamily family = CreateFamily();
+            VennOption[] registered = [new("account", Vector(1, 0)), new("billing", Vector(0, 1))];
+            FamilyExample[] examples = Enumerable.Range(0, 12).Select(i => new FamilyExample(registered[i % 2].Label,
+                Vector(i % 2 == 0 ? 1 : 0.1f + i * 0.01f, i % 2 == 0 ? 0.1f + i * 0.01f : 1))).ToArray();
+            LinearChoiceFamily family = LinearChoiceFamily.Fit("dotnet-family", Vector(0.5f, 0.5f), registered, examples,
+                new LinearFamilyOptions { Folds = 2 });
             family.Save(Path.Combine(directory, "families"));
             string[][] subsets = [["account", "billing"], ["billing", "account"], ["account", "billing"]];
             float[][] states = [Vector(1, 0), Vector(0.4f, 1.2f), Vector(0.1f, 0.2f)];
@@ -131,6 +182,9 @@ public class LinearFamilyTests
                 name = family.Name,
                 question = family.Instructions,
                 options = family.Head.Options.Select(option => new { label = option.Label, vector = option.Vector }),
+                fit_vectors = examples.Select(example => example.Vectors[0]),
+                fit_targets = Enumerable.Range(0, examples.Length).Select(i => i % 2),
+                fit_c = family.Head.C,
                 cases
             };
             string casesPath = Path.Combine(directory, "cases.json");
