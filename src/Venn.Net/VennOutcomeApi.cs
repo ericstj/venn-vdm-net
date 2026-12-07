@@ -8,6 +8,7 @@ namespace VennNet;
 public sealed class VennOutcomeApi
 {
     private readonly ConcurrentDictionary<string, OutcomeAdapterService> _stores = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, BilinearOutcomeFamily> _families = new(StringComparer.Ordinal);
 
     /// <summary>Register an adapter and return its opaque store handle. The caller retains ownership.</summary>
     public string RegisterStore(IOutcomeAdapter adapter)
@@ -17,6 +18,21 @@ public sealed class VennOutcomeApi
         do handle = Guid.NewGuid().ToString("N"); while (!_stores.TryAdd(handle, service));
         return handle;
     }
+
+    /// <summary>Register a compiled outcome family by name for nearest-outcome questions.</summary>
+    public void RegisterFamily(string name, BilinearOutcomeFamily family)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(family);
+        if (name.Length > 128) throw new ArgumentOutOfRangeException(nameof(name));
+        _families[name] = family;
+    }
+
+    /// <summary>Load and register an outcome family archive under the supplied name.</summary>
+    public void LoadFamily(string name, string path) => RegisterFamily(name, BilinearOutcomeFamily.Load(path));
+
+    /// <summary>Remove a registered outcome family, if present.</summary>
+    public bool DeleteFamily(string name) => _families.TryRemove(name, out _);
 
     /// <summary>Answer named nearest-outcome questions for tagged vector states.</summary>
     public JsonObject DecideBatch(JsonObject request)
@@ -65,7 +81,11 @@ public sealed class VennOutcomeApi
         {
             if (string.IsNullOrEmpty(name) || node is not JsonObject question || ReadString(question["type"]) != "nearest_outcome")
                 throw Error("Use named nearest_outcome questions");
-            if (question["family"] is not null) throw Error("Outcome families are not available in this API");
+            if (question["family"] is not null)
+            {
+                DecideFromFamily(name, question, vectors, tag!, answers, epsilon);
+                continue;
+            }
             string? handle = ReadString(question["store"]);
             if (handle is null || !_stores.TryGetValue(handle, out OutcomeAdapterService? service))
                 throw Error("Unknown app-owned outcome store");
@@ -130,6 +150,56 @@ public sealed class VennOutcomeApi
                 ["vector_tag"] = tag!.ToJsonObject(),
             });
         return new JsonObject { ["results"] = rows, ["vector_tag"] = tag!.ToJsonObject() };
+    }
+
+    private void DecideFromFamily(string questionName, JsonObject question, float[][] vectors, VectorTag tag,
+        JsonObject[] answers, double[]? epsilon)
+    {
+        string? familyName = ReadString(question["family"]);
+        if (familyName is null || !_families.TryGetValue(familyName, out BilinearOutcomeFamily? family))
+            throw Error("Unknown registered family");
+        if (!family.Tag.Matches(tag)) throw Error("Vector tag mismatch: re-embed the store; layouts are not interchangeable");
+
+        IReadOnlyList<string> labels = family.Head.Labels;
+        if (question.ContainsKey("options"))
+        {
+            if (question["options"] is not JsonArray options || options.Any(option => ReadString(option) is null) ||
+                !options.Select(option => ReadString(option)!).SequenceEqual(labels, StringComparer.Ordinal))
+                throw Error("Family options must match the registered options");
+        }
+        string goal = question.ContainsKey("goal") ? ReadString(question["goal"]) ?? "" : family.Minimize ? "minimize" : "maximize";
+        if (goal != (family.Minimize ? "minimize" : "maximize"))
+            throw Error("A family answers under the goal it was registered with");
+
+        for (int row = 0; row < vectors.Length; row++)
+        {
+            double[] scores;
+            try { scores = family.Scores(vectors[row], tag); }
+            catch (ArgumentException error) { throw Error(error.Message); }
+            double maximum = scores.Max();
+            int[] greedy = Enumerable.Range(0, scores.Length).Where(index => scores[index] == maximum).ToArray();
+            double exploreProbability = epsilon?[row] ?? 0;
+            bool exploratory = Random.Shared.NextDouble() < exploreProbability;
+            int action = exploratory ? Random.Shared.Next(labels.Count) : greedy[Random.Shared.Next(greedy.Length)];
+            answers[row][questionName] = new JsonObject
+            {
+                ["answer"] = labels[greedy[0]],
+                ["action"] = labels[action],
+                ["options"] = null,
+                ["action_probability"] = exploreProbability / labels.Count +
+                    (Array.IndexOf(greedy, action) >= 0 ? (1 - exploreProbability) / greedy.Length : 0),
+                ["family"] = familyName,
+                ["objective"] = family.Objective == OutcomeTrainingObjective.BehaviorCloning ? "bc" : "awr",
+                ["head"] = new JsonArray(scores.Select(score => (JsonNode?)JsonValue.Create(score)).ToArray()),
+                ["probabilities"] = null,
+                ["confidence"] = null,
+                ["calibrated"] = false,
+                ["goal"] = goal,
+                ["exploratory"] = exploratory,
+                ["read_after_write"] = null,
+                ["distance"] = null,
+            };
+        }
     }
 
     private static Dictionary<string, object?>? ReadFilters(JsonObject question)

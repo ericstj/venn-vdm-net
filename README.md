@@ -45,14 +45,15 @@ Currently implemented:
   set-membership and population-shift questions over vectors or batched text.
 - In-memory index registration, indexed geometric and nearest-reference Decisions, and inline or streamed
   generic-head IndexApply questions over HTTP, including reusable prewarmed questions.
-- Tagged nearest-outcome Decisions backed by registered application-owned stores.
+- Tagged nearest-outcome Decisions backed by registered application-owned stores or compiled outcome families.
 - Score and IndexApply Decisions using persisted regression families, including text-derived inputs and reader prompts.
 - HTTP registration and deletion of regression families from examples or registered indexes, and linear or residual Choice families from examples.
 - Choice, Score, Noul and inline, streamed or prewarmed IndexApply inference with persisted linear and residual Choice families,
   including multi-field residual states for standard Decisions.
 
-This is not yet a complete port. Other HTTP media, extension and outcome-family routes and other CLI commands remain
-unimplemented. The stdio MCP bridge exposes one `decide` tool. History is
+This is not yet a complete port. Other HTTP media and extension routes and other CLI commands remain
+unimplemented. Outcome stores and compiled families are registered by the embedding application through
+`VennOutcomeApi`; there are no HTTP registration routes for them. The stdio MCP bridge exposes one `decide` tool. History is
 in-memory only, and the optional Trasgo-shaped packet stores references rather than event
 payloads.
 The reader uses an ONNX export rather than upstream's PyTorch reader;
@@ -494,7 +495,14 @@ var family = new BilinearOutcomeFamily(trained.Head, store.Tag, trained.Report.O
 family.Save(@"C:\models\outcome-family.pt");
 BilinearOutcomeFamily imported = BilinearOutcomeFamily.Load(@"C:\models\outcome-family.pt");
 string portablePrediction = imported.Decide(queryVector, store.Tag);
+
+var outcomeApi = new VennOutcomeApi();
+outcomeApi.RegisterFamily("cost-policy", imported);
 ```
+
+A tagged-vector batch `nearest_outcome` question can use `{"family":"cost-policy"}` instead of a `store` handle.
+The registered family's option order and maximize/minimize goal are fixed; the application remains responsible
+for loading and registering the family before serving requests.
 
 The fitter uses 64-case insertion-order chunks for training, early stopping and a
 held-out report. The labels and weights come from the same outcome store; these
