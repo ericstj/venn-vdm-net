@@ -2,6 +2,30 @@ using System.Reflection;
 using VennNet;
 using VennNet.Server;
 
+if (args.Length > 0 && args[0] == "benchmark")
+{
+    try
+    {
+        await VennSpaceBenchmark.RunAsync(args.Skip(1).ToArray());
+    }
+    catch (ArgumentException error)
+    {
+        Console.Error.WriteLine($"{error.Message}{Environment.NewLine}{VennSpaceBenchmark.Usage}");
+        Environment.ExitCode = 2;
+    }
+    catch (InvalidDataException error)
+    {
+        Console.Error.WriteLine(error.Message);
+        Environment.ExitCode = 1;
+    }
+    catch (IOException error)
+    {
+        Console.Error.WriteLine(error.Message);
+        Environment.ExitCode = 1;
+    }
+    return;
+}
+
 VennServerOptions options;
 try
 {

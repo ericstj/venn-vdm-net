@@ -9,6 +9,11 @@
     <Description>Local HTTP host for the Venn .NET Decisions API.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Parquet.Net" />
     <ProjectReference Include="..\Venn.Net.EmbeddingGemma\Venn.Net.EmbeddingGemma.csproj" />
+    <InternalsVisibleTo Include="Venn.Net.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\benchmarks\vennspace-v1.json" Link="benchmarks\vennspace-v1.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -142,6 +142,24 @@ It advertises a single `decide` tool and forwards requests to the configured end
 The bridge uses the standard library only; the server's HTTP and question-type limits
 still apply.
 
+## VennSpace-1 benchmark
+
+Run the frozen geometric VennSpace-1 protocol against its pinned Banking77 and CLINC datasets. Relative
+paths resolve from the repository root. The command
+uses the local EmbeddingGemma ONNX reader, downloads immutable Parquet revisions into the cache directory,
+and stores half-precision cached vectors. Results include numeric predictions and row/hash manifests only;
+source text and vectors are not written to the output directory.
+
+```powershell
+$env:VENN_READER_MODEL_DIR = 'C:\models\embeddinggemma-2-onnx'
+dotnet run -c Release --project src\Venn.Net.Server -- benchmark --output .\artifacts\vennspace-v1 --cache .\cache\vennspace-v1
+```
+
+Pass `--reader-dir PATH` to override the environment variable, or `--protocol PATH` to select a protocol
+file. The runner freezes the protocol in the output directory and refuses to reuse that directory if the
+protocol changes. This benchmark covers the frozen geometric tasks only; it is not a trained-head,
+calibration, or guardrail evaluation.
+
 ## Call a Venn server
 
 `VennClient` calls the Decisions API and the JSON form of the outcome batch API using
