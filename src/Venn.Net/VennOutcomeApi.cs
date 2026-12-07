@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 
 namespace VennNet;
 
-/// <summary>Translates tagged-vector batch requests into application-owned outcome searches.</summary>
+/// <summary>Answers tagged-vector batches using application-owned outcome searches or compiled families.</summary>
 public sealed class VennOutcomeApi
 {
     private readonly ConcurrentDictionary<string, OutcomeAdapterService> _stores = new(StringComparer.Ordinal);

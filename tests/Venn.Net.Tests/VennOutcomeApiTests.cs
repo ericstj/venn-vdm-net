@@ -76,6 +76,9 @@ public class VennOutcomeApiTests
             ["family"] = "policy",
             ["goal"] = "minimize"
         })));
+        JsonObject wrongTag = Request(new JsonObject { ["type"] = "nearest_outcome", ["family"] = "policy" });
+        wrongTag["states"]![0]!["tag"]!["representation"] = "other";
+        Assert.Throws<VennOutcomeApiException>(() => api.DecideBatch(wrongTag));
         Assert.True(api.DeleteFamily("policy"));
         Assert.False(api.DeleteFamily("policy"));
     }
