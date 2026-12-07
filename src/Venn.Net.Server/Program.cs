@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.Json;
 using VennNet;
 using VennNet.Server;
 
@@ -26,6 +27,64 @@ if (args.Length > 0 && args[0] == "sweep")
         Console.Error.WriteLine($"{error.Message}{Environment.NewLine}{VennCliCommands.SweepUsage}");
         Environment.ExitCode = 2;
     }
+    return;
+}
+if (args.Length > 0 && args[0] == "download-model")
+{
+    using var httpClient = new HttpClient();
+    using var cancellation = new CancellationTokenSource();
+    ConsoleCancelEventHandler cancelHandler = (_, eventArgs) =>
+    {
+        eventArgs.Cancel = true;
+        cancellation.Cancel();
+    };
+    Console.CancelKeyPress += cancelHandler;
+    try { await VennCliCommands.DownloadModelAsync(args.Skip(1).ToArray(), httpClient, Console.Out, cancellation.Token); }
+    catch (OperationCanceledException)
+    {
+        Console.Error.WriteLine("Model download cancelled.");
+        Environment.ExitCode = 130;
+    }
+    catch (ArgumentException error)
+    {
+        Console.Error.WriteLine($"{error.Message}{Environment.NewLine}{VennCliCommands.DownloadModelUsage}");
+        Environment.ExitCode = 2;
+    }
+    catch (Exception error) when (error is HttpRequestException or IOException or JsonException)
+    {
+        Console.Error.WriteLine($"Could not download the pinned Venn model: {error.Message}");
+        Environment.ExitCode = 1;
+    }
+    finally { Console.CancelKeyPress -= cancelHandler; }
+    return;
+}
+if (args.Length > 0 && args[0] == "download-embedder")
+{
+    using var httpClient = new HttpClient();
+    using var cancellation = new CancellationTokenSource();
+    ConsoleCancelEventHandler cancelHandler = (_, eventArgs) =>
+    {
+        eventArgs.Cancel = true;
+        cancellation.Cancel();
+    };
+    Console.CancelKeyPress += cancelHandler;
+    try { await VennReaderDownloader.DownloadAsync(args.Skip(1).ToArray(), httpClient, Console.Out, cancellation.Token); }
+    catch (OperationCanceledException)
+    {
+        Console.Error.WriteLine("Reader download cancelled.");
+        Environment.ExitCode = 130;
+    }
+    catch (ArgumentException error)
+    {
+        Console.Error.WriteLine($"{error.Message}{Environment.NewLine}{VennReaderDownloader.Usage}");
+        Environment.ExitCode = 2;
+    }
+    catch (Exception error) when (error is HttpRequestException or IOException)
+    {
+        Console.Error.WriteLine($"Could not download the pinned EmbeddingGemma ONNX reader: {error.Message}");
+        Environment.ExitCode = 1;
+    }
+    finally { Console.CancelKeyPress -= cancelHandler; }
     return;
 }
 if (args.Length > 0 && args[0] == "benchmark")

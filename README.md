@@ -52,13 +52,14 @@ Currently implemented:
   including multi-field residual states for standard Decisions.
 
 This is not yet a complete port. Encoded image/audio inputs on the standard Decisions API and the
-`demos`, `redteam`, `download-model` and `download-embedder` CLI commands remain unimplemented.
+`demos` and `redteam` CLI commands remain unimplemented.
 Outcome stores and compiled families are registered by the embedding application through
 `VennOutcomeApi`; there are no HTTP registration routes for them. The stdio MCP bridge exposes one `decide` tool. History is
 in-memory only, and the optional Trasgo-shaped packet stores references rather than event
 payloads.
-The reader uses an ONNX export rather than upstream's PyTorch reader;
-equivalence to the original PyTorch reader has not been established.
+The reader uses a pinned ONNX Community export rather than upstream's PyTorch reader;
+equivalence to the original PyTorch reader has not been established. The .NET runtime currently
+downloads and uses its text and vision ONNX graphs; audio encoder inference is not implemented.
 
 FAISS adapters support reconstructable sequential-ID indexes without an explicit-ID
 interface; caller-owned indexes, IDs, outcomes and metadata must stay aligned and callers
@@ -112,6 +113,16 @@ neither loads models nor accesses the network:
 ```powershell
 dotnet run -c Release --project src\Venn.Net.Server -- quickstart
 dotnet run -c Release --project src\Venn.Net.Server -- sweep --rows 1000 --batch-size 8192
+```
+
+Download the hash-verified published head and the pinned text/vision ONNX reader without Python.
+The head defaults to `models\venn-1` or `VENN_MODEL_DIR`; the reader defaults to
+`models\embeddinggemma-2-onnx` or `VENN_READER_MODEL_DIR`. Both commands accept `--output PATH`.
+The full-precision text and vision ONNX files require about 1.7 GB of disk space:
+
+```powershell
+dotnet run -c Release --project src\Venn.Net.Server -- download-model
+dotnet run -c Release --project src\Venn.Net.Server -- download-embedder
 ```
 
 ## Run the HTTP server
