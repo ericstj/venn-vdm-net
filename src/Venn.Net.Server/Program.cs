@@ -2,6 +2,32 @@ using System.Reflection;
 using VennNet;
 using VennNet.Server;
 
+if (args.Length > 0 && args[0] == "quickstart")
+{
+    if (args.Length == 2 && args[1] is "--help" or "-h")
+    {
+        Console.WriteLine(VennCliCommands.QuickstartUsage);
+        return;
+    }
+    if (args.Length != 1)
+    {
+        Console.Error.WriteLine($"Quickstart takes no arguments.{Environment.NewLine}{VennCliCommands.QuickstartUsage}");
+        Environment.ExitCode = 2;
+        return;
+    }
+    VennCliCommands.Quickstart(Console.Out);
+    return;
+}
+if (args.Length > 0 && args[0] == "sweep")
+{
+    try { VennCliCommands.Sweep(args.Skip(1).ToArray(), Console.Out); }
+    catch (ArgumentException error)
+    {
+        Console.Error.WriteLine($"{error.Message}{Environment.NewLine}{VennCliCommands.SweepUsage}");
+        Environment.ExitCode = 2;
+    }
+    return;
+}
 if (args.Length > 0 && args[0] == "benchmark")
 {
     try

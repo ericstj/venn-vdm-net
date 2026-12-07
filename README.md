@@ -51,8 +51,9 @@ Currently implemented:
 - Choice, Score, Noul and inline, streamed or prewarmed IndexApply inference with persisted linear and residual Choice families,
   including multi-field residual states for standard Decisions.
 
-This is not yet a complete port. Other HTTP media and extension routes and other CLI commands remain
-unimplemented. Outcome stores and compiled families are registered by the embedding application through
+This is not yet a complete port. Encoded image/audio inputs on the standard Decisions API and the
+`demos`, `redteam`, `download-model` and `download-embedder` CLI commands remain unimplemented.
+Outcome stores and compiled families are registered by the embedding application through
 `VennOutcomeApi`; there are no HTTP registration routes for them. The stdio MCP bridge exposes one `decide` tool. History is
 in-memory only, and the optional Trasgo-shaped packet stores references rather than event
 payloads.
@@ -103,6 +104,16 @@ dotnet run -c Release --project examples\Venn.Net.Quickstart -- C:\models\venn-1
 For the included ticket the example prints `Text decision: account (uncalibrated)`
 and the option/abstention probabilities. The example uses no Python at runtime.
 
+## Local CLI demos
+
+The server project also includes a CPU-only outcome-store quickstart and a synthetic centered-cosine sweep;
+neither loads models nor accesses the network:
+
+```powershell
+dotnet run -c Release --project src\Venn.Net.Server -- quickstart
+dotnet run -c Release --project src\Venn.Net.Server -- sweep --rows 1000 --batch-size 8192
+```
+
 ## Run the HTTP server
 
 Set the directories containing the verified Venn head assets and the ONNX reader model,
@@ -128,8 +139,8 @@ temperature is used.
 Outcome stores are registered by the embedding application, not through HTTP; the standalone
 CLI does not register any stores or load an image reader. JSON requests are limited to
 8 MB; raw image batches are limited to 64 MB. Cross-origin requests are rejected, and
-the host is loopback-only rather than an authorization boundary. Other media and
-extension question types are not served.
+the host is loopback-only rather than an authorization boundary. The standard Decisions API does not yet
+accept encoded image/audio states; use the raw RGB batch endpoint for supported image batches.
 
 ## MCP tool bridge
 
