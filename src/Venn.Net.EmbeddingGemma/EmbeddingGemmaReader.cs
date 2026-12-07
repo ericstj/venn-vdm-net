@@ -16,6 +16,8 @@ public sealed class EmbeddingGemmaReader : IEmbeddingGenerator<string, Embedding
     private readonly OrtValue _emptyFeatures = OrtValue.CreateTensorValueFromMemory(Array.Empty<float>(), [0, 512]);
     private bool _disposed;
 
+    internal InferenceSession Session => _session;
+
     private EmbeddingGemmaReader(InferenceSession session, GemmaTokenizer tokenizer, string prompt)
     {
         _session = session;

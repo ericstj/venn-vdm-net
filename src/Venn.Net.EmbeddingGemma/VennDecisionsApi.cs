@@ -12,30 +12,42 @@ public sealed class VennDecisionsApi
     private readonly VennModel _model;
     private readonly Func<IReadOnlyList<string>, CancellationToken, Task<float[][]>> _embed;
     private readonly Func<IReadOnlyList<string>, EmbeddingPrompt, CancellationToken, Task<float[][]>>? _embedWithPrompt;
+    private readonly Func<IReadOnlyList<ReadOnlyMemory<byte>>, CancellationToken, Task<float[][]>>? _embedImages;
 
     /// <summary>Create an API translator with a batch text embedder.</summary>
     public VennDecisionsApi(VennModel model,
         Func<IReadOnlyList<string>, CancellationToken, Task<float[][]>> embed)
-        : this(model, embed, null)
+        : this(model, embed, null, null, null)
     {
     }
 
     /// <summary>Create an API translator with an optional persistent calibration registry.</summary>
     public VennDecisionsApi(VennModel model,
         Func<IReadOnlyList<string>, CancellationToken, Task<float[][]>> embed, CalibrationRegistry? calibrations)
-        : this(model, embed, null, calibrations)
+        : this(model, embed, null, calibrations, null)
     {
     }
 
-    /// <summary>Create an API translator with task-specific text embeddings and optional calibrations.</summary>
+    /// <summary>Create an API translator with task-specific text embeddings, optional calibrations and image embedder.</summary>
     public VennDecisionsApi(VennModel model,
         Func<IReadOnlyList<string>, CancellationToken, Task<float[][]>> embed,
         Func<IReadOnlyList<string>, EmbeddingPrompt, CancellationToken, Task<float[][]>>? embedWithPrompt,
         CalibrationRegistry? calibrations)
+        : this(model, embed, embedWithPrompt, calibrations, null)
+    {
+    }
+
+    /// <summary>Create an API translator with optional task-specific text and encoded-image embedders.</summary>
+    public VennDecisionsApi(VennModel model,
+        Func<IReadOnlyList<string>, CancellationToken, Task<float[][]>> embed,
+        Func<IReadOnlyList<string>, EmbeddingPrompt, CancellationToken, Task<float[][]>>? embedWithPrompt,
+        CalibrationRegistry? calibrations,
+        Func<IReadOnlyList<ReadOnlyMemory<byte>>, CancellationToken, Task<float[][]>>? embedImages)
     {
         _model = model ?? throw new ArgumentNullException(nameof(model));
         _embed = embed ?? throw new ArgumentNullException(nameof(embed));
         _embedWithPrompt = embedWithPrompt;
+        _embedImages = embedImages;
         Calibrations = calibrations;
     }
 
@@ -47,11 +59,19 @@ public sealed class VennDecisionsApi
 
     /// <summary>Create an API translator using a text service and an optional calibration registry.</summary>
     public VennDecisionsApi(VennTextService textService, CalibrationRegistry? calibrations)
+        : this(textService, calibrations, null)
+    {
+    }
+
+    /// <summary>Create an API translator using a text service, calibrations and optional encoded-image embedder.</summary>
+    public VennDecisionsApi(VennTextService textService, CalibrationRegistry? calibrations,
+        Func<IReadOnlyList<ReadOnlyMemory<byte>>, CancellationToken, Task<float[][]>>? embedImages)
     {
         ArgumentNullException.ThrowIfNull(textService);
         _model = textService.Model;
         _embed = textService.EmbedBatchAsync;
         _embedWithPrompt = textService.SupportsPromptEmbeddings ? textService.EmbedBatchAsync : null;
+        _embedImages = embedImages;
         Calibrations = calibrations;
     }
 
@@ -67,13 +87,14 @@ public sealed class VennDecisionsApi
             _embedWithPrompt is null ? throw Error("family_state", "This family needs a non-default text embedding prompt", 422) :
             _embedWithPrompt(texts, prompt, cancellationToken);
 
-    /// <summary>Translate and answer a standard text Decisions API request.</summary>
+    /// <summary>Translate and answer a standard Decisions API request.</summary>
     public Task<JsonObject> DecideAsync(JsonObject request, bool returnVector = false,
         CancellationToken cancellationToken = default)
-        => DecideWithIndexesAsync(request, returnVector, null, null, null, cancellationToken);
+        => DecideWithIndexesAsync(request, returnVector, null, null, null, cancellationToken, allowExperimentalMedia: true);
 
     internal async Task<JsonObject> DecideWithIndexesAsync(JsonObject request, bool returnVector,
-        VennIndexService? indexes, VennOutcomeApi? outcomes, VennFamilyService? families, CancellationToken cancellationToken)
+        VennIndexService? indexes, VennOutcomeApi? outcomes, VennFamilyService? families, CancellationToken cancellationToken,
+        bool allowExperimentalMedia = false)
     {
         ArgumentNullException.ThrowIfNull(request);
         string? model = ReadString(request["model"]);
@@ -84,17 +105,31 @@ public sealed class VennDecisionsApi
             throw Error("question_limit", "Provide 1..32 named questions");
         if (questionObjects.Any(pair => string.IsNullOrEmpty(pair.Key)))
             throw Error("question_name", "Question names must be nonempty strings");
+        ImageState? imageState = ReadImageState(request["state"], allowExperimentalMedia);
+        if (imageState is not null && _embedImages is null)
+            throw Error("experimental_media", "No image reader is configured", 400);
         if (questionObjects.Any(pair => pair.Value is JsonObject question && ReadString(question["type"]) == "nearest_outcome"))
         {
-            if (request["state"] is JsonObject outcomeState) CheckProfile(outcomeState);
-            cancellationToken.ThrowIfCancellationRequested();
             if (outcomes is null) throw Error("outcome_request", "Unknown app-owned outcome store", 422);
+            JsonNode? outcomeState = request["state"]?.DeepClone();
+            if (imageState is not null)
+            {
+                if (imageState.IsBatch) throw Error("unsupported_input", "Nearest-outcome questions answer one image state", 422);
+                float[] imageVector = (await EmbedImagesAsync(imageState, cancellationToken).ConfigureAwait(false))[0];
+                outcomeState = new JsonObject
+                {
+                    ["vector"] = FloatArray(imageVector),
+                    ["tag"] = EmbeddingGemmaImageReader.Tag(ImageRepresentation.Image70).ToJsonObject(),
+                };
+            }
+            else if (outcomeState is JsonObject outcomeObject) CheckProfile(outcomeObject);
+            cancellationToken.ThrowIfCancellationRequested();
             JsonObject result;
             try
             {
                 result = outcomes.DecideBatch(new JsonObject
                 {
-                    ["states"] = new JsonArray(request["state"]?.DeepClone()),
+                    ["states"] = new JsonArray(outcomeState),
                     ["questions"] = questionObjects.DeepClone(),
                 });
             }
@@ -102,7 +137,7 @@ public sealed class VennDecisionsApi
             JsonObject row = result["results"]![0]!.AsObject();
             JsonObject outcomeAnswers = row["answers"]!.DeepClone().AsObject();
             foreach ((string _, JsonNode? answer) in outcomeAnswers) answer!["type"] = "nearest_outcome";
-            return Response(outcomeAnswers, returnVector ? row["vector"] : null, row["vector_tag"]!);
+            return Response(outcomeAnswers, returnVector ? row["vector"] : null, row["vector_tag"]!, imageState is not null);
         }
 
         var texts = new List<string>();
@@ -112,8 +147,9 @@ public sealed class VennDecisionsApi
         int[]? stateTextIndices = registeredIndex is null ? TryTextRows(request["state"], texts) : null;
         float[]? stateVector = registeredIndex is null ? TryVectorState(request["state"]) : null;
         float[][]? stateVectors = registeredIndex?.Vectors ?? TryVectorStates(request["state"]);
+        if (imageState is { IsBatch: true }) stateVectors = new float[imageState.Payloads.Length][];
         int stateIndex = -1;
-        if (stateVector is null && stateVectors is null && stateTextIndices is null)
+        if (stateVector is null && stateVectors is null && stateTextIndices is null && imageState is null)
             stateIndex = AddText(StateText(request["state"]), texts);
         var mapped = new Dictionary<string, MappedQuestion>(StringComparer.Ordinal);
         var extensionTextIndices = new Dictionary<string, int[]>(StringComparer.Ordinal);
@@ -151,11 +187,14 @@ public sealed class VennDecisionsApi
             mapped.Add(name, ParseQuestion(name, question, texts, Calibrations is not null || families is not null));
         }
 
+        float[][]? imageVectors = imageState is null ? null : await EmbedImagesAsync(imageState, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         float[][] vectors = texts.Count == 0 ? [] : await _embed(texts, cancellationToken).ConfigureAwait(false);
         if (vectors is null || vectors.Length != texts.Count || vectors.Any(vector => vector is null ||
             vector.Length != VennModel.Dimensions || vector.Any(value => !float.IsFinite(value)) || NormSquared(vector) <= 1e-24))
             throw new InvalidDataException("The embedding generator returned invalid venn-1 vectors.");
+        if (imageState is { IsBatch: true }) stateVectors = imageVectors;
+        else if (imageState is not null) stateVector = imageVectors![0];
         if (stateTextIndices is not null) stateVectors = EmbeddedRows(stateTextIndices, vectors);
         if (stateVectors is null)
         {
@@ -178,6 +217,8 @@ public sealed class VennDecisionsApi
                         sourceTexts = [StateText(request["state"])];
                     else throw Error("family_state", "This family requires text states", 422);
                 }
+                if (imageState is not null && regression.Prompt != "Classification")
+                    throw Error("family_state", "This family requires text states for its embedding prompt", 422);
                 float[][] rows = stateVectors ?? [stateVector!];
                 if (stateVectors is not null && rows.Length > 512)
                     throw Error("stream_required", "Use /index-apply for responses above 512 rows", 413);
@@ -283,16 +324,17 @@ public sealed class VennDecisionsApi
 
         JsonNode? returnedVector = !returnVector ? null : stateVectors is null ? FloatArray(stateVector!) :
             new JsonArray(stateVectors.Select(vector => (JsonNode?)FloatArray(vector)).ToArray());
-        return Response(answers, returnedVector, VectorTag.Text.ToJsonObject());
+        return Response(answers, returnedVector, imageState is null ? VectorTag.Text.ToJsonObject() :
+            EmbeddingGemmaImageReader.Tag(ImageRepresentation.Image70).ToJsonObject(), imageState is not null);
     }
 
-    private static JsonObject Response(JsonObject answers, JsonNode? vector, JsonNode vectorTag)
+    private static JsonObject Response(JsonObject answers, JsonNode? vector, JsonNode vectorTag, bool experimentalMedia = false)
     {
         var venn = new JsonObject
         {
             ["profile"] = "venn-1",
             ["reader"] = "google/embeddinggemma-2",
-            ["experimental_media"] = false,
+            ["experimental_media"] = experimentalMedia,
             ["vector_tag"] = vectorTag.DeepClone(),
             ["usage_note"] = "Local inference; token accounting is not instrumented",
         };
@@ -495,6 +537,67 @@ public sealed class VennDecisionsApi
             ["probabilities"] = distribution,
             ["venn"] = metadata,
         };
+    }
+
+    private async Task<float[][]> EmbedImagesAsync(ImageState state, CancellationToken cancellationToken)
+    {
+        float[][] vectors;
+        try { vectors = await _embedImages!(state.Payloads, cancellationToken).ConfigureAwait(false); }
+        catch (InvalidDataException error) { throw Error("invalid_media", error.Message, 400); }
+        if (vectors is null || vectors.Length != state.Payloads.Length || vectors.Any(vector => vector is null ||
+            vector.Length != VennModel.Dimensions || vector.Any(value => !float.IsFinite(value)) || NormSquared(vector) <= 1e-24))
+            throw new InvalidDataException("The image embedder returned invalid venn-1 vectors.");
+        foreach (float[] vector in vectors) Normalize(vector);
+        return vectors;
+    }
+
+    private static ImageState? ReadImageState(JsonNode? node, bool allowExperimentalMedia)
+    {
+        if (node is not JsonObject obj) return null;
+        bool single = obj.ContainsKey("image"), batch = obj.ContainsKey("images");
+        if (obj.ContainsKey("audio") || obj.ContainsKey("audios"))
+            throw Error("experimental_media", "Audio states are not supported by this reader", 400);
+        if (!single && !batch) return null;
+        if (!allowExperimentalMedia)
+            throw Error("experimental_media", "Set X-Venn-Experimental: media to send raw media states", 400);
+        if (single && batch || obj.Any(pair => pair.Key is not ("image" or "images")))
+            throw Error("state_shape", "Provide one raw image state", 400);
+
+        string[] encoded;
+        if (single)
+        {
+            string? value = ReadString(obj["image"]);
+            if (string.IsNullOrEmpty(value)) throw Error("invalid_media", "Image must be a nonempty base64 string", 400);
+            encoded = [value];
+        }
+        else
+        {
+            if (obj["images"] is not JsonArray array || array.Count is < 1 or > 512)
+                throw Error("state_limit", "Provide 1..512 images", 400);
+            encoded = new string[array.Count];
+            for (int i = 0; i < array.Count; i++)
+            {
+                encoded[i] = ReadString(array[i]) ?? "";
+                if (encoded[i].Length == 0) throw Error("invalid_media", "Images must be nonempty base64 strings", 400);
+            }
+        }
+
+        var payloads = new ReadOnlyMemory<byte>[encoded.Length];
+        long totalBytes = 0;
+        try
+        {
+            for (int i = 0; i < encoded.Length; i++)
+            {
+                if (encoded[i].Length > 8_000_000) throw Error("invalid_media", "Encoded media exceeds 6 MB", 400);
+                byte[] bytes = Convert.FromBase64String(encoded[i]);
+                totalBytes += bytes.Length;
+                if (bytes.Length == 0 || totalBytes > 6_000_000)
+                    throw Error("invalid_media", "Encoded media must total at most 6 MB", 400);
+                payloads[i] = bytes;
+            }
+        }
+        catch (FormatException) { throw Error("invalid_media", "Images must be base64-encoded", 400); }
+        return new ImageState(payloads, batch);
     }
 
     private static float[]? TryVectorState(JsonNode? state)
@@ -790,6 +893,7 @@ public sealed class VennDecisionsApi
     private static VennDecisionApiException Error(string code, string message, int status = 400)
         => new(code, message, status);
 
+    private sealed record ImageState(ReadOnlyMemory<byte>[] Payloads, bool IsBatch);
     private sealed record MappedCriterion(string Label, int TextIndex);
     private sealed record MappedQuestion(string Name, string Kind, int InstructionsIndex, string[] Labels,
         MappedCriterion[] Criteria, bool HasNull, JsonNode? CriteriaJson, string? Family)

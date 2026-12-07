@@ -1,4 +1,6 @@
 using System.Text.Json;
+using StbImageNext;
+using StbImageNext.Encoders;
 using VennNet;
 using Xunit;
 
@@ -6,6 +8,20 @@ namespace VennNetTests;
 
 public class ImageReaderTests
 {
+    [Fact]
+    public void DecodesEncodedRgbImagesWithinPixelLimit()
+    {
+        byte[] rgb = Image(3, 3);
+        byte[] bitmap = BmpEncoder.EncodeToByteArray(rgb, 3, 3, ColorComponents.RedGreenBlue);
+
+        (byte[] decoded, int height, int width) = EmbeddingGemmaImageReader.DecodeRgbImage(bitmap);
+
+        Assert.Equal(3, width);
+        Assert.Equal(3, height);
+        Assert.Equal(rgb, decoded);
+        Assert.Throws<InvalidDataException>(() => EmbeddingGemmaImageReader.DecodeRgbImage([1, 2, 3]));
+    }
+
     [Fact]
     public void PreprocessingMatchesCudaResize()
     {

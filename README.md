@@ -41,8 +41,8 @@ Currently implemented:
 - Content-addressed in-memory event history, external-reference history packets, and
   pinned embedding profiles with vector-tag JSON interchange.
 - An HTTP client for the Decisions and tagged-vector batch endpoints.
-- A Decisions API translator for standard text Choice, Score and Noul questions and geometric
-  set-membership and population-shift questions over vectors or batched text.
+- A Decisions API translator for standard text and encoded-image Choice, Score and Noul questions
+  and geometric set-membership and population-shift questions over vectors, text or images.
 - In-memory index registration, indexed geometric and nearest-reference Decisions, and inline or streamed
   generic-head IndexApply questions over HTTP, including reusable prewarmed questions.
 - Tagged nearest-outcome Decisions backed by registered application-owned stores or compiled outcome families.
@@ -51,8 +51,8 @@ Currently implemented:
 - Choice, Score, Noul and inline, streamed or prewarmed IndexApply inference with persisted linear and residual Choice families,
   including multi-field residual states for standard Decisions.
 
-This is not yet a complete port. Encoded image/audio inputs on the standard Decisions API and the
-`demos` and `redteam` CLI commands remain unimplemented.
+This is not yet a complete port. Audio input on the standard Decisions API and the `demos` and
+`redteam` CLI commands remain unimplemented.
 Outcome stores and compiled families are registered by the embedding application through
 `VennOutcomeApi`; there are no HTTP registration routes for them. The stdio MCP bridge exposes one `decide` tool. History is
 in-memory only, and the optional Trasgo-shaped packet stores references rather than event
@@ -148,10 +148,12 @@ trained head when available; otherwise it selects the generic head's temperature
 does not mark an answer calibrated. If no temperature is registered, the generic
 temperature is used.
 Outcome stores are registered by the embedding application, not through HTTP; the standalone
-CLI does not register any stores or load an image reader. JSON requests are limited to
-8 MB; raw image batches are limited to 64 MB. Cross-origin requests are rejected, and
-the host is loopback-only rather than an authorization boundary. The standard Decisions API does not yet
-accept encoded image/audio states; use the raw RGB batch endpoint for supported image batches.
+CLI does not register any stores. If the reader directory includes the vision graph, standard Decisions
+requests accept base64 `image`/`images` states with `X-Venn-Experimental: media`, using the pinned
+`image-70` representation. Audio states remain unsupported. JSON requests are limited to 8 MB; raw
+image batches are limited to 64 MB. Cross-origin requests are rejected, and
+the host is loopback-only rather than an authorization boundary. Encoded audio states remain
+unsupported; applications with predecoded RGB batches can also use the raw image batch endpoint.
 
 ## MCP tool bridge
 

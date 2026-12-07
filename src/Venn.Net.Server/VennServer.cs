@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Http.Features;
 
 namespace VennNet.Server;
 
-/// <summary>Creates a loopback-only HTTP host for the text Decisions API.</summary>
+/// <summary>Creates a loopback-only HTTP host for the Decisions API.</summary>
 public static class VennServer
 {
     private const int MaxRequestBytes = 8_000_000;
@@ -122,9 +122,12 @@ public static class VennServer
             }
             bool returnVector = context.Request.Headers.TryGetValue("X-Venn-Return-Vector", out var header) &&
                 (header.ToString() == "1" || string.Equals(header.ToString(), "true", StringComparison.OrdinalIgnoreCase));
+            bool allowExperimentalMedia = context.Request.Headers.TryGetValue("X-Venn-Experimental", out var mediaHeader) &&
+                mediaHeader.ToString().Split(',').Any(value => string.Equals(value.Trim(), "media", StringComparison.OrdinalIgnoreCase));
             try
             {
-                JsonObject result = await api.DecideWithIndexesAsync(request, returnVector, indexService, outcomeApi, families, context.RequestAborted);
+                JsonObject result = await api.DecideWithIndexesAsync(request, returnVector, indexService, outcomeApi, families,
+                    context.RequestAborted, allowExperimentalMedia);
                 context.Response.ContentType = "application/json";
                 await context.Response.WriteAsync(result.ToJsonString(), context.RequestAborted);
             }

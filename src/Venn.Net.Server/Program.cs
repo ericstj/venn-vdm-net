@@ -148,9 +148,16 @@ if (options.Command == "mcp")
 
 VennModel model = VennModel.Load(options.ModelDirectory);
 using EmbeddingGemmaReader reader = EmbeddingGemmaReader.Load(options.ReaderDirectory);
+using EmbeddingGemmaImageReader? imageReader = File.Exists(Path.Combine(options.ReaderDirectory, "onnx", "vision_encoder.onnx"))
+    ? EmbeddingGemmaImageReader.Load(options.ReaderDirectory, reader.Session) : null;
 var textService = new VennTextService(model, reader);
 string stateDirectory = Environment.GetEnvironmentVariable("VENN_NET_HOME") ??
     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Venn.Net");
 var calibrations = new CalibrationRegistry(Path.Combine(stateDirectory, "calibrations.json"));
-WebApplication app = VennServer.CreateApp(new VennDecisionsApi(textService, calibrations), options.BindUrl);
+Func<IReadOnlyList<ReadOnlyMemory<byte>>, CancellationToken, Task<float[][]>>? imageEmbedder = imageReader is null ? null :
+    (images, cancellationToken) =>
+        Task.FromResult(imageReader.EncodeImages(images, ImageRepresentation.Image70, cancellationToken));
+var decisionsApi = new VennDecisionsApi(textService, calibrations, imageEmbedder);
+Func<ReadOnlyMemory<byte>, int, int, int, ImageRepresentation, float[][]>? encodeImages = imageReader is null ? null : imageReader.EncodeFrames;
+WebApplication app = VennServer.CreateApp(decisionsApi, options.BindUrl, null, null, encodeImages);
 await app.RunAsync();
