@@ -14,7 +14,9 @@ internal static class VennReaderDownloader
         new("onnx/model.onnx", 421_421, "bc47de15f81208a5c99e5ab10f746d5e33b51ea228b7dc0bef9c133a94f1c1c3"),
         new("onnx/model.onnx_data", 1_084_170_240, "9fd452bfc6916e5a92f080f8dada35598ca4512b21c65897d4c5974d5f9630a2"),
         new("onnx/vision_encoder.onnx", 121_253, "a3fb44f8b5b152cfee6afe16e2cd69e774b7e1d3b822d1db1190ddf7b08b575e"),
-        new("onnx/vision_encoder.onnx_data", 671_026_176, "ca8d28c99feb8129618f141978a27adae25090e0dadb68a30c235e191c01e37e")
+        new("onnx/vision_encoder.onnx_data", 671_026_176, "ca8d28c99feb8129618f141978a27adae25090e0dadb68a30c235e191c01e37e"),
+        new("onnx/audio_encoder.onnx", 204_577, "e0a62590c49949fe0b1410f5dc52c92a185abb4c4e69e2c50a4e316103fdbc09"),
+        new("onnx/audio_encoder.onnx_data", 1_172_750_848, "6943b910d1d1e9b5dffd4ccad63f61aa308ad10b70ed128bb61886b119da1e3a")
     ];
 
     internal static string Usage => "Venn.Net.Server download-embedder [--output PATH] [--help]";
@@ -46,7 +48,7 @@ internal static class VennReaderDownloader
         destination = Path.GetFullPath(destination);
         if (Directory.Exists(destination))
         {
-            await VerifyDirectoryAsync(destination, cancellationToken).ConfigureAwait(false);
+            await CompleteExistingDirectoryAsync(destination, httpClient, cancellationToken).ConfigureAwait(false);
             output.WriteLine(destination);
             return;
         }
@@ -74,13 +76,41 @@ internal static class VennReaderDownloader
         }
     }
 
-    private static async Task VerifyDirectoryAsync(string directory, CancellationToken cancellationToken)
+    private static async Task CompleteExistingDirectoryAsync(string directory, HttpClient httpClient,
+        CancellationToken cancellationToken)
     {
+        var missing = new List<Artifact>();
         foreach (Artifact artifact in Artifacts)
         {
             string path = Path.Combine(directory, artifact.Path.Replace('/', Path.DirectorySeparatorChar));
-            if (!File.Exists(path)) throw new InvalidDataException($"Reader artifact '{artifact.Path}' is missing.");
-            await VerifyFileAsync(path, artifact, cancellationToken).ConfigureAwait(false);
+            if (File.Exists(path)) await VerifyFileAsync(path, artifact, cancellationToken).ConfigureAwait(false);
+            else if (Directory.Exists(path)) throw new IOException($"Reader artifact path '{artifact.Path}' is a directory.");
+            else missing.Add(artifact);
+        }
+        if (missing.Count == 0) return;
+
+        string staging = directory + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        if (Directory.Exists(staging) || File.Exists(staging)) throw new IOException("A temporary reader download path already exists.");
+        Directory.CreateDirectory(staging);
+        try
+        {
+            foreach (Artifact artifact in missing)
+            {
+                string path = Path.Combine(staging, artifact.Path.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                await DownloadArtifactAsync(httpClient, artifact, path, cancellationToken).ConfigureAwait(false);
+            }
+            foreach (Artifact artifact in missing)
+            {
+                string source = Path.Combine(staging, artifact.Path.Replace('/', Path.DirectorySeparatorChar));
+                string target = Path.Combine(directory, artifact.Path.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Move(source, target);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
         }
     }
 

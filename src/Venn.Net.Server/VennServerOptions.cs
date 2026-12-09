@@ -90,6 +90,8 @@ public sealed class VennServerOptions
     /// <summary>Command-line help text.</summary>
     public static string Usage => "Usage: Venn.Net.Server [serve] [--model-dir PATH] [--reader-dir PATH] [--host LOOPBACK] [--port PORT] [--help] [--version]" +
         Environment.NewLine + "       " + VennCliCommands.QuickstartUsage +
+        Environment.NewLine + "       " + VennDemos.Usage +
+        Environment.NewLine + "       " + VennRedTeam.Usage +
         Environment.NewLine + "       " + VennCliCommands.SweepUsage +
         Environment.NewLine + "       " + VennCliCommands.DownloadModelUsage +
         Environment.NewLine + "       " + VennReaderDownloader.Usage +

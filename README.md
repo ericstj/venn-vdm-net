@@ -20,7 +20,7 @@ Currently implemented:
 - LanceDB outcome search and a pinned text-vector batch reader in the optional `Venn.Net.LanceDB`
   project using the community LanceDB binding.
 - Azure AI Search outcome search and a keyset-paginated pinned text-vector batch reader.
-- EmbeddingGemma 2 text and RGB image inference through ONNX Runtime in the separate
+- EmbeddingGemma 2 text, RGB image and WAV audio inference through ONNX Runtime in the separate
   `Venn.Net.EmbeddingGemma` project; the text reader implements `IEmbeddingGenerator<string, Embedding<float>>`.
 - Trainable multinomial linear Choice heads with L-BFGS, stratified cross-validation
   over the upstream C grid, out-of-fold temperature fitting, and upstream-compatible
@@ -41,8 +41,8 @@ Currently implemented:
 - Content-addressed in-memory event history, external-reference history packets, and
   pinned embedding profiles with vector-tag JSON interchange.
 - An HTTP client for the Decisions and tagged-vector batch endpoints.
-- A Decisions API translator for standard text and encoded-image Choice, Score and Noul questions
-  and geometric set-membership and population-shift questions over vectors, text or images.
+- A Decisions API translator for standard text and encoded-image/audio Choice, Score and Noul questions
+  and geometric set-membership and population-shift questions over vectors, text or media.
 - In-memory index registration, indexed geometric and nearest-reference Decisions, and inline or streamed
   generic-head IndexApply questions over HTTP, including reusable prewarmed questions.
 - Tagged nearest-outcome Decisions backed by registered application-owned stores or compiled outcome families.
@@ -51,15 +51,16 @@ Currently implemented:
 - Choice, Score, Noul and inline, streamed or prewarmed IndexApply inference with persisted linear and residual Choice families,
   including multi-field residual states for standard Decisions.
 
-This is not yet a complete port. Audio input on the standard Decisions API and the `demos` and
-`redteam` CLI commands remain unimplemented.
-Outcome stores and compiled families are registered by the embedding application through
-`VennOutcomeApi`; there are no HTTP registration routes for them. The stdio MCP bridge exposes one `decide` tool. History is
-in-memory only, and the optional Trasgo-shaped packet stores references rather than event
-payloads.
+The CPU-only `demos` and `redteam` commands are bounded authored reproductions, not exact
+reproductions of the upstream GPU/memmap demo pipeline or the exact upstream red-team cases. The
+.NET red-team suite has 32 cases and evaluates nine intent-preserving/format variants and two
+instruction-conflict variants per case. Outcome stores are registered by the embedding application
+through `VennOutcomeApi`; the HTTP API does not expose outcome-store registration. The stdio MCP
+bridge exposes one `decide` tool. History is in-memory only, and the optional Trasgo-shaped packet
+stores references rather than event payloads.
 The reader uses a pinned ONNX Community export rather than upstream's PyTorch reader;
-equivalence to the original PyTorch reader has not been established. The .NET runtime currently
-downloads and uses its text and vision ONNX graphs; audio encoder inference is not implemented.
+equivalence to the original PyTorch reader has not been established. The .NET runtime downloads
+and uses its text, vision and audio ONNX graphs.
 
 FAISS adapters support reconstructable sequential-ID indexes without an explicit-ID
 interface; caller-owned indexes, IDs, outcomes and metadata must stay aligned and callers
@@ -107,18 +108,22 @@ and the option/abstention probabilities. The example uses no Python at runtime.
 
 ## Local CLI demos
 
-The server project also includes a CPU-only outcome-store quickstart and a synthetic centered-cosine sweep;
-neither loads models nor accesses the network:
+The server project includes a CPU-only outcome-store quickstart and a synthetic centered-cosine sweep;
+neither loads models nor accesses the network. The authored retrieval, drift and sweep demos use the
+downloaded text reader and write `protocol.json` and `results.json` to the required output directory.
+The red-team command runs a fixed authored set of paraphrase, formatting and instruction-conflict checks:
 
 ```powershell
 dotnet run -c Release --project src\Venn.Net.Server -- quickstart
 dotnet run -c Release --project src\Venn.Net.Server -- sweep --rows 1000 --batch-size 8192
+dotnet run -c Release --project src\Venn.Net.Server -- demos --output .\demo-run --rows 1000
+dotnet run -c Release --project src\Venn.Net.Server -- redteam --output .\redteam-run
 ```
 
-Download the hash-verified published head and the pinned text/vision ONNX reader without Python.
+Download the hash-verified published head and the pinned text/image/audio ONNX reader without Python.
 The head defaults to `models\venn-1` or `VENN_MODEL_DIR`; the reader defaults to
 `models\embeddinggemma-2-onnx` or `VENN_READER_MODEL_DIR`. Both commands accept `--output PATH`.
-The full-precision text and vision ONNX files require about 1.7 GB of disk space:
+The full-precision reader files require about 2.9 GB of disk space:
 
 ```powershell
 dotnet run -c Release --project src\Venn.Net.Server -- download-model
@@ -148,12 +153,13 @@ trained head when available; otherwise it selects the generic head's temperature
 does not mark an answer calibrated. If no temperature is registered, the generic
 temperature is used.
 Outcome stores are registered by the embedding application, not through HTTP; the standalone
-CLI does not register any stores. If the reader directory includes the vision graph, standard Decisions
-requests accept base64 `image`/`images` states with `X-Venn-Experimental: media`, using the pinned
-`image-70` representation. Audio states remain unsupported. JSON requests are limited to 8 MB; raw
-image batches are limited to 64 MB. Cross-origin requests are rejected, and
-the host is loopback-only rather than an authorization boundary. Encoded audio states remain
-unsupported; applications with predecoded RGB batches can also use the raw image batch endpoint.
+CLI does not register any stores. Standard Decisions requests accept base64 `image`/`images` and
+`audio`/`audios` states with `X-Venn-Experimental: media` when the corresponding ONNX assets are
+installed. Images use the pinned `image-70` representation; audio accepts mono 16 kHz PCM or
+IEEE-float WAV up to 30 seconds. JSON requests are limited to 8 MB, decoded WAV batches to 6 MB
+and raw RGB batches to 64 MB. Cross-origin requests are rejected, and the
+host is loopback-only rather than an authorization boundary. Applications with predecoded RGB
+batches can also use the raw image batch endpoint.
 
 ## MCP tool bridge
 
@@ -218,9 +224,8 @@ string storeHandle = outcomes.RegisterStore(myOutcomeAdapter);
 var app = VennNet.Server.VennServer.CreateApp(decisionsApi, null, null, outcomes);
 ```
 
-Use the returned handle as `store` in a `nearest_outcome` question. `VennDecisionsApi`
-translates text Choice, Score and Noul questions; extension and family question types
-are not yet served.
+Use the returned handle as `store` in a `nearest_outcome` question. See the feature list above
+for the supported extension and family question types.
 
 For raw RGB batches, load an image reader and pass `imageReader.EncodeFrames` as the
 fifth argument to `CreateApp`. `VennClient.DecideImageBatchAsync` sends the bytes and
@@ -471,6 +476,19 @@ four million pixels per frame and 64 million bytes, with both dimensions at leas
 Frames are processed sequentially. The CPU ONNX path has been compared with selected
 upstream CUDA bf16 images; numerical results differ slightly and broad equivalence
 across images and runtimes has not been established.
+
+## Audio reader
+
+`download-embedder` includes the pinned audio graph and its approximately 1.17 GB weights.
+The reader accepts mono 16 kHz WAV payloads (PCM or IEEE float), up to 30 seconds per clip and
+6 MB per batch. It performs Gemma 4 log-mel preprocessing in .NET and uses ONNX Runtime for the
+audio and text encoders; Python is not required at runtime.
+
+```csharp
+using var audioReader = EmbeddingGemmaAudioReader.Load(@"C:\models\embeddinggemma-2-onnx");
+float[] vector = audioReader.EncodeWav(wavBytes);
+VectorTag tag = EmbeddingGemmaAudioReader.Tag();
+```
 
 ## Outcome decisions
 

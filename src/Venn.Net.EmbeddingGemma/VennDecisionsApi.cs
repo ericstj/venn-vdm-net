@@ -13,6 +13,7 @@ public sealed class VennDecisionsApi
     private readonly Func<IReadOnlyList<string>, CancellationToken, Task<float[][]>> _embed;
     private readonly Func<IReadOnlyList<string>, EmbeddingPrompt, CancellationToken, Task<float[][]>>? _embedWithPrompt;
     private readonly Func<IReadOnlyList<ReadOnlyMemory<byte>>, CancellationToken, Task<float[][]>>? _embedImages;
+    private readonly Func<IReadOnlyList<ReadOnlyMemory<byte>>, CancellationToken, Task<float[][]>>? _embedAudios;
 
     /// <summary>Create an API translator with a batch text embedder.</summary>
     public VennDecisionsApi(VennModel model,
@@ -43,11 +44,23 @@ public sealed class VennDecisionsApi
         Func<IReadOnlyList<string>, EmbeddingPrompt, CancellationToken, Task<float[][]>>? embedWithPrompt,
         CalibrationRegistry? calibrations,
         Func<IReadOnlyList<ReadOnlyMemory<byte>>, CancellationToken, Task<float[][]>>? embedImages)
+        : this(model, embed, embedWithPrompt, calibrations, embedImages, null)
+    {
+    }
+
+    /// <summary>Create an API translator with optional task-specific text, image and audio embedders.</summary>
+    public VennDecisionsApi(VennModel model,
+        Func<IReadOnlyList<string>, CancellationToken, Task<float[][]>> embed,
+        Func<IReadOnlyList<string>, EmbeddingPrompt, CancellationToken, Task<float[][]>>? embedWithPrompt,
+        CalibrationRegistry? calibrations,
+        Func<IReadOnlyList<ReadOnlyMemory<byte>>, CancellationToken, Task<float[][]>>? embedImages,
+        Func<IReadOnlyList<ReadOnlyMemory<byte>>, CancellationToken, Task<float[][]>>? embedAudios)
     {
         _model = model ?? throw new ArgumentNullException(nameof(model));
         _embed = embed ?? throw new ArgumentNullException(nameof(embed));
         _embedWithPrompt = embedWithPrompt;
         _embedImages = embedImages;
+        _embedAudios = embedAudios;
         Calibrations = calibrations;
     }
 
@@ -66,12 +79,21 @@ public sealed class VennDecisionsApi
     /// <summary>Create an API translator using a text service, calibrations and optional encoded-image embedder.</summary>
     public VennDecisionsApi(VennTextService textService, CalibrationRegistry? calibrations,
         Func<IReadOnlyList<ReadOnlyMemory<byte>>, CancellationToken, Task<float[][]>>? embedImages)
+        : this(textService, calibrations, embedImages, null)
+    {
+    }
+
+    /// <summary>Create an API translator using a text service, calibrations and optional encoded-media embedders.</summary>
+    public VennDecisionsApi(VennTextService textService, CalibrationRegistry? calibrations,
+        Func<IReadOnlyList<ReadOnlyMemory<byte>>, CancellationToken, Task<float[][]>>? embedImages,
+        Func<IReadOnlyList<ReadOnlyMemory<byte>>, CancellationToken, Task<float[][]>>? embedAudios)
     {
         ArgumentNullException.ThrowIfNull(textService);
         _model = textService.Model;
         _embed = textService.EmbedBatchAsync;
         _embedWithPrompt = textService.SupportsPromptEmbeddings ? textService.EmbedBatchAsync : null;
         _embedImages = embedImages;
+        _embedAudios = embedAudios;
         Calibrations = calibrations;
     }
 
@@ -106,20 +128,30 @@ public sealed class VennDecisionsApi
         if (questionObjects.Any(pair => string.IsNullOrEmpty(pair.Key)))
             throw Error("question_name", "Question names must be nonempty strings");
         ImageState? imageState = ReadImageState(request["state"], allowExperimentalMedia);
+        AudioState? audioState = ReadAudioState(request["state"], allowExperimentalMedia);
+        if (imageState is not null && audioState is not null)
+            throw Error("state_shape", "Provide one raw media state");
         if (imageState is not null && _embedImages is null)
             throw Error("experimental_media", "No image reader is configured", 400);
+        if (audioState is not null && _embedAudios is null)
+            throw Error("experimental_media", "No audio reader is configured", 400);
         if (questionObjects.Any(pair => pair.Value is JsonObject question && ReadString(question["type"]) == "nearest_outcome"))
         {
             if (outcomes is null) throw Error("outcome_request", "Unknown app-owned outcome store", 422);
             JsonNode? outcomeState = request["state"]?.DeepClone();
-            if (imageState is not null)
+            if (imageState is not null || audioState is not null)
             {
-                if (imageState.IsBatch) throw Error("unsupported_input", "Nearest-outcome questions answer one image state", 422);
-                float[] imageVector = (await EmbedImagesAsync(imageState, cancellationToken).ConfigureAwait(false))[0];
+                if (imageState?.IsBatch == true || audioState?.IsBatch == true)
+                    throw Error("unsupported_input", "Nearest-outcome questions answer one media state", 422);
+                bool isImage = imageState is not null;
+                float[] mediaVector = isImage
+                    ? (await EmbedImagesAsync(imageState!, cancellationToken).ConfigureAwait(false))[0]
+                    : (await EmbedAudiosAsync(audioState!, cancellationToken).ConfigureAwait(false))[0];
                 outcomeState = new JsonObject
                 {
-                    ["vector"] = FloatArray(imageVector),
-                    ["tag"] = EmbeddingGemmaImageReader.Tag(ImageRepresentation.Image70).ToJsonObject(),
+                    ["vector"] = FloatArray(mediaVector),
+                    ["tag"] = isImage ? EmbeddingGemmaImageReader.Tag(ImageRepresentation.Image70).ToJsonObject() :
+                        EmbeddingGemmaAudioReader.Tag().ToJsonObject(),
                 };
             }
             else if (outcomeState is JsonObject outcomeObject) CheckProfile(outcomeObject);
@@ -137,7 +169,8 @@ public sealed class VennDecisionsApi
             JsonObject row = result["results"]![0]!.AsObject();
             JsonObject outcomeAnswers = row["answers"]!.DeepClone().AsObject();
             foreach ((string _, JsonNode? answer) in outcomeAnswers) answer!["type"] = "nearest_outcome";
-            return Response(outcomeAnswers, returnVector ? row["vector"] : null, row["vector_tag"]!, imageState is not null);
+            return Response(outcomeAnswers, returnVector ? row["vector"] : null, row["vector_tag"]!,
+                imageState is not null || audioState is not null);
         }
 
         var texts = new List<string>();
@@ -148,8 +181,9 @@ public sealed class VennDecisionsApi
         float[]? stateVector = registeredIndex is null ? TryVectorState(request["state"]) : null;
         float[][]? stateVectors = registeredIndex?.Vectors ?? TryVectorStates(request["state"]);
         if (imageState is { IsBatch: true }) stateVectors = new float[imageState.Payloads.Length][];
+        if (audioState is { IsBatch: true }) stateVectors = new float[audioState.Payloads.Length][];
         int stateIndex = -1;
-        if (stateVector is null && stateVectors is null && stateTextIndices is null && imageState is null)
+        if (stateVector is null && stateVectors is null && stateTextIndices is null && imageState is null && audioState is null)
             stateIndex = AddText(StateText(request["state"]), texts);
         var mapped = new Dictionary<string, MappedQuestion>(StringComparer.Ordinal);
         var extensionTextIndices = new Dictionary<string, int[]>(StringComparer.Ordinal);
@@ -188,6 +222,7 @@ public sealed class VennDecisionsApi
         }
 
         float[][]? imageVectors = imageState is null ? null : await EmbedImagesAsync(imageState, cancellationToken).ConfigureAwait(false);
+        float[][]? audioVectors = audioState is null ? null : await EmbedAudiosAsync(audioState, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         float[][] vectors = texts.Count == 0 ? [] : await _embed(texts, cancellationToken).ConfigureAwait(false);
         if (vectors is null || vectors.Length != texts.Count || vectors.Any(vector => vector is null ||
@@ -195,6 +230,8 @@ public sealed class VennDecisionsApi
             throw new InvalidDataException("The embedding generator returned invalid venn-1 vectors.");
         if (imageState is { IsBatch: true }) stateVectors = imageVectors;
         else if (imageState is not null) stateVector = imageVectors![0];
+        if (audioState is { IsBatch: true }) stateVectors = audioVectors;
+        else if (audioState is not null) stateVector = audioVectors![0];
         if (stateTextIndices is not null) stateVectors = EmbeddedRows(stateTextIndices, vectors);
         if (stateVectors is null)
         {
@@ -324,8 +361,9 @@ public sealed class VennDecisionsApi
 
         JsonNode? returnedVector = !returnVector ? null : stateVectors is null ? FloatArray(stateVector!) :
             new JsonArray(stateVectors.Select(vector => (JsonNode?)FloatArray(vector)).ToArray());
-        return Response(answers, returnedVector, imageState is null ? VectorTag.Text.ToJsonObject() :
-            EmbeddingGemmaImageReader.Tag(ImageRepresentation.Image70).ToJsonObject(), imageState is not null);
+        JsonObject vectorTag = imageState is not null ? EmbeddingGemmaImageReader.Tag(ImageRepresentation.Image70).ToJsonObject() :
+            audioState is not null ? EmbeddingGemmaAudioReader.Tag().ToJsonObject() : VectorTag.Text.ToJsonObject();
+        return Response(answers, returnedVector, vectorTag, imageState is not null || audioState is not null);
     }
 
     private static JsonObject Response(JsonObject answers, JsonNode? vector, JsonNode vectorTag, bool experimentalMedia = false)
@@ -551,12 +589,22 @@ public sealed class VennDecisionsApi
         return vectors;
     }
 
+    private async Task<float[][]> EmbedAudiosAsync(AudioState state, CancellationToken cancellationToken)
+    {
+        float[][] vectors;
+        try { vectors = await _embedAudios!(state.Payloads, cancellationToken).ConfigureAwait(false); }
+        catch (InvalidDataException error) { throw Error("invalid_media", error.Message, 400); }
+        if (vectors is null || vectors.Length != state.Payloads.Length || vectors.Any(vector => vector is null ||
+            vector.Length != VennModel.Dimensions || vector.Any(value => !float.IsFinite(value)) || NormSquared(vector) <= 1e-24))
+            throw new InvalidDataException("The audio embedder returned invalid venn-1 vectors.");
+        foreach (float[] vector in vectors) Normalize(vector);
+        return vectors;
+    }
+
     private static ImageState? ReadImageState(JsonNode? node, bool allowExperimentalMedia)
     {
         if (node is not JsonObject obj) return null;
         bool single = obj.ContainsKey("image"), batch = obj.ContainsKey("images");
-        if (obj.ContainsKey("audio") || obj.ContainsKey("audios"))
-            throw Error("experimental_media", "Audio states are not supported by this reader", 400);
         if (!single && !batch) return null;
         if (!allowExperimentalMedia)
             throw Error("experimental_media", "Set X-Venn-Experimental: media to send raw media states", 400);
@@ -598,6 +646,60 @@ public sealed class VennDecisionsApi
         }
         catch (FormatException) { throw Error("invalid_media", "Images must be base64-encoded", 400); }
         return new ImageState(payloads, batch);
+    }
+
+    private static AudioState? ReadAudioState(JsonNode? node, bool allowExperimentalMedia)
+    {
+        if (node is not JsonObject obj) return null;
+        bool single = obj.ContainsKey("audio"), batch = obj.ContainsKey("audios");
+        if (!single && !batch) return null;
+        if (!allowExperimentalMedia)
+            throw Error("experimental_media", "Set X-Venn-Experimental: media to send raw media states", 400);
+        if (single && batch || obj.Any(pair => pair.Key is not ("audio" or "audios")))
+            throw Error("state_shape", "Provide one raw audio state", 400);
+
+        string[] encoded;
+        if (single)
+        {
+            string? value = ReadString(obj["audio"]);
+            if (string.IsNullOrEmpty(value)) throw Error("invalid_media", "Audio must be a nonempty base64 string", 400);
+            encoded = [value];
+        }
+        else
+        {
+            if (obj["audios"] is not JsonArray array || array.Count is < 1 or > 512)
+                throw Error("state_limit", "Provide 1..512 audio payloads", 400);
+            encoded = new string[array.Count];
+            for (int i = 0; i < array.Count; i++)
+            {
+                encoded[i] = ReadString(array[i]) ?? "";
+                if (encoded[i].Length == 0) throw Error("invalid_media", "Audio payloads must be nonempty base64 strings", 400);
+            }
+        }
+
+        var payloads = new ReadOnlyMemory<byte>[encoded.Length];
+        long totalBytes = 0;
+        try
+        {
+            for (int i = 0; i < encoded.Length; i++)
+            {
+                if (encoded[i].Length > 8_000_000) throw Error("invalid_media", "Encoded media exceeds 6 MB", 400);
+                byte[] bytes = DecodeStrictBase64(encoded[i]);
+                totalBytes += bytes.Length;
+                if (bytes.Length == 0 || totalBytes > 6_000_000)
+                    throw Error("invalid_media", "Encoded media must total at most 6 MB", 400);
+                payloads[i] = bytes;
+            }
+        }
+        catch (FormatException) { throw Error("invalid_media", "Audio payloads must be base64-encoded", 400); }
+        return new AudioState(payloads, batch);
+    }
+
+    private static byte[] DecodeStrictBase64(string encoded)
+    {
+        if (encoded.Any(character => !(character is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '+' or '/' or '=')))
+            throw new FormatException("The input is not valid base64.");
+        return Convert.FromBase64String(encoded);
     }
 
     private static float[]? TryVectorState(JsonNode? state)
@@ -894,6 +996,7 @@ public sealed class VennDecisionsApi
         => new(code, message, status);
 
     private sealed record ImageState(ReadOnlyMemory<byte>[] Payloads, bool IsBatch);
+    private sealed record AudioState(ReadOnlyMemory<byte>[] Payloads, bool IsBatch);
     private sealed record MappedCriterion(string Label, int TextIndex);
     private sealed record MappedQuestion(string Name, string Kind, int InstructionsIndex, string[] Labels,
         MappedCriterion[] Criteria, bool HasNull, JsonNode? CriteriaJson, string? Family)

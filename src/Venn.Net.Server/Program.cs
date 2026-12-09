@@ -19,6 +19,62 @@ if (args.Length > 0 && args[0] == "quickstart")
     VennCliCommands.Quickstart(Console.Out);
     return;
 }
+if (args.Length > 0 && args[0] == "demos")
+{
+    using var cancellation = new CancellationTokenSource();
+    ConsoleCancelEventHandler cancelHandler = (_, eventArgs) =>
+    {
+        eventArgs.Cancel = true;
+        cancellation.Cancel();
+    };
+    Console.CancelKeyPress += cancelHandler;
+    try { await VennDemos.RunAsync(args.Skip(1).ToArray(), Console.Out, cancellation.Token); }
+    catch (ArgumentException error)
+    {
+        Console.Error.WriteLine($"{error.Message}{Environment.NewLine}{VennDemos.Usage}");
+        Environment.ExitCode = 2;
+    }
+    catch (Exception error) when (error is IOException or InvalidDataException)
+    {
+        Console.Error.WriteLine(error.Message);
+        Environment.ExitCode = 1;
+    }
+    catch (OperationCanceledException)
+    {
+        Console.Error.WriteLine("Demos cancelled.");
+        Environment.ExitCode = 130;
+    }
+    finally { Console.CancelKeyPress -= cancelHandler; }
+    return;
+}
+if (args.Length > 0 && args[0] == "redteam")
+{
+    using var cancellation = new CancellationTokenSource();
+    ConsoleCancelEventHandler cancelHandler = (_, eventArgs) =>
+    {
+        eventArgs.Cancel = true;
+        cancellation.Cancel();
+    };
+    Console.CancelKeyPress += cancelHandler;
+    try { await VennRedTeam.RunAsync(args.Skip(1).ToArray(), Console.Out, cancellation.Token); }
+    catch (ArgumentException error)
+    {
+        Console.Error.WriteLine($"{error.Message}{Environment.NewLine}{VennRedTeam.Usage}");
+        Environment.ExitCode = 2;
+    }
+    catch (Exception error) when (error is IOException or InvalidDataException or JsonException)
+    {
+        Console.Error.WriteLine(error.Message);
+        Environment.ExitCode = 1;
+    }
+    catch (OperationCanceledException)
+    {
+        Console.Error.WriteLine("Red-team evaluation cancelled.");
+        Environment.ExitCode = 130;
+    }
+    finally { Console.CancelKeyPress -= cancelHandler; }
+    return;
+}
 if (args.Length > 0 && args[0] == "sweep")
 {
     try { VennCliCommands.Sweep(args.Skip(1).ToArray(), Console.Out); }
@@ -79,7 +135,7 @@ if (args.Length > 0 && args[0] == "download-embedder")
         Console.Error.WriteLine($"{error.Message}{Environment.NewLine}{VennReaderDownloader.Usage}");
         Environment.ExitCode = 2;
     }
-    catch (Exception error) when (error is HttpRequestException or IOException)
+    catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException)
     {
         Console.Error.WriteLine($"Could not download the pinned EmbeddingGemma ONNX reader: {error.Message}");
         Environment.ExitCode = 1;
@@ -150,6 +206,8 @@ VennModel model = VennModel.Load(options.ModelDirectory);
 using EmbeddingGemmaReader reader = EmbeddingGemmaReader.Load(options.ReaderDirectory);
 using EmbeddingGemmaImageReader? imageReader = File.Exists(Path.Combine(options.ReaderDirectory, "onnx", "vision_encoder.onnx"))
     ? EmbeddingGemmaImageReader.Load(options.ReaderDirectory, reader.Session) : null;
+using EmbeddingGemmaAudioReader? audioReader = File.Exists(Path.Combine(options.ReaderDirectory, "onnx", "audio_encoder.onnx"))
+    ? EmbeddingGemmaAudioReader.Load(options.ReaderDirectory, reader.Session) : null;
 var textService = new VennTextService(model, reader);
 string stateDirectory = Environment.GetEnvironmentVariable("VENN_NET_HOME") ??
     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Venn.Net");
@@ -157,7 +215,9 @@ var calibrations = new CalibrationRegistry(Path.Combine(stateDirectory, "calibra
 Func<IReadOnlyList<ReadOnlyMemory<byte>>, CancellationToken, Task<float[][]>>? imageEmbedder = imageReader is null ? null :
     (images, cancellationToken) =>
         Task.FromResult(imageReader.EncodeImages(images, ImageRepresentation.Image70, cancellationToken));
-var decisionsApi = new VennDecisionsApi(textService, calibrations, imageEmbedder);
+Func<IReadOnlyList<ReadOnlyMemory<byte>>, CancellationToken, Task<float[][]>>? audioEmbedder = audioReader is null ? null :
+    (audios, cancellationToken) => Task.FromResult(audioReader.EncodeWavs(audios, cancellationToken));
+var decisionsApi = new VennDecisionsApi(textService, calibrations, imageEmbedder, audioEmbedder);
 Func<ReadOnlyMemory<byte>, int, int, int, ImageRepresentation, float[][]>? encodeImages = imageReader is null ? null : imageReader.EncodeFrames;
 WebApplication app = VennServer.CreateApp(decisionsApi, options.BindUrl, null, null, encodeImages);
 await app.RunAsync();
