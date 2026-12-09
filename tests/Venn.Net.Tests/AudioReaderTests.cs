@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using System.Text.Json;
 using VennNet;
 using Xunit;
 
@@ -74,7 +75,22 @@ public class AudioReaderTests
         Assert.Equal(768, vector.Length);
         Assert.All(vector, value => Assert.True(float.IsFinite(value)));
         Assert.InRange(Math.Sqrt(vector.Sum(value => (double)value * value)), 0.99999, 1.00001);
-        Assert.Equal("audio-40ms", EmbeddingGemmaAudioReader.Tag().Representation);
+        Assert.Equal("audio-default", EmbeddingGemmaAudioReader.Tag().Representation);
+    }
+
+    [SkippableFact]
+    public void OnnxAudioMatchesPinnedPyTorch()
+    {
+        string? path = Environment.GetEnvironmentVariable("VENN_READER_MODEL_DIR");
+        Skip.If(string.IsNullOrEmpty(path) || !File.Exists(Path.Combine(path, "onnx", "audio_encoder.onnx_data")),
+            "Set VENN_READER_MODEL_DIR to the ONNX model including audio weights.");
+        using JsonDocument oracle = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "pytorch_reader_oracle.json")));
+        using var reader = EmbeddingGemmaAudioReader.Load(path!);
+        short[] samples = Enumerable.Range(0, 16_000)
+            .Select(i => (short)(Math.Sin(2 * Math.PI * 440 * i / 16_000) * short.MaxValue)).ToArray();
+        float[] vector = reader.EncodeWav(Pcm16Wav(samples));
+        ReaderParityAssertions.Matches(oracle.RootElement.GetProperty("audio").GetProperty("vector"), vector,
+            0.999, 0.01, "audio");
     }
 
     private static byte[] Pcm16Wav(short[] samples, int sampleRate = 16_000)

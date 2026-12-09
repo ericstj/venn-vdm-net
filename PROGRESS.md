@@ -1,6 +1,6 @@
 # Port progress
 
-Checkpoint: 2026-12-08. The .NET port targets upstream
+Checkpoint: 2026-12-09. The .NET port targets upstream
 [`f10c2c9`](https://github.com/markrussinovich/venn-vdm/commit/f10c2c91bafb763283d7ceee6bc5c3e2e1f7dcc3),
 which was still upstream `main` at the last fetch.
 This is a working port, not a claim of exact upstream equivalence.
@@ -18,8 +18,9 @@ This is a working port, not a claim of exact upstream equivalence.
 
 Validation evidence:
 
-- Full Release build and model/dataset/upstream-oracle suite: 185 passed, six live adapter tests skipped.
-  This run preceded the final guide and deferred-reader changes.
+- Full Release test suite with reader assets and PyTorch reference vectors: 188 passed, eight skipped
+  (six live adapter tests and two datasets).
+- GitHub Actions passed live pgvector, Qdrant and Weaviate adapter tests using hosted service containers.
 - Latest server suite with real reader assets: 26 passed, none skipped.
 - Both demo modes consumed one million rows; red-team evaluated 352 candidates across 32 cases.
 - Full CUDA VennSpace run embedded 32,565 distinct texts and passed all ten upstream reference-interval
@@ -32,8 +33,7 @@ Validation evidence:
 
 ### Validation to finish when external services are available
 
-- [ ] Run the six live pgvector, Qdrant and Weaviate tests. Docker Desktop returned HTTP 500 at the
-  checkpoint; deliberately defer Docker while running on battery.
+- [x] Run the six live pgvector, Qdrant and Weaviate tests using GitHub-hosted service containers.
 - [ ] Validate Azure AI Search against a configured live service.
 - [x] GitHub CI passed on the initial publication, including Linux native adapter dependencies and packing.
 
@@ -44,7 +44,7 @@ Do not commit service credentials, model downloads or caches.
 
 - [ ] Add persistent serving-time embedding caching equivalent to upstream's SQLite cache.
 - [ ] Match upstream demo/red-team fixtures and GPU/memmap behavior if exact evaluation parity is needed.
-- [ ] Compare ONNX inference with the original PyTorch reader across text, image and audio.
+- [x] Compare ONNX inference with the original PyTorch reader across text, image and audio.
 - [ ] Decide whether to support upstream's explicit allowed-host configuration beyond loopback.
 - [ ] Decide whether `serve` should automatically download missing head assets; currently use
   `download-model` first or supply a local model directory.
@@ -54,5 +54,5 @@ Managed training need not be bitwise identical to PyTorch, and Muon uses doubles
 
 ## Resuming
 
-Start with the live adapter checks before expanding parity scope. Model weights, local datasets, validation outputs and virtual environments are ignored
-and are not included in the GitHub source repository.
+Model weights, local datasets, validation outputs and virtual environments are ignored and are not
+included in the GitHub source repository.

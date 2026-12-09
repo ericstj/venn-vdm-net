@@ -2,6 +2,7 @@ using System.Text.Json;
 using StbImageNext;
 using StbImageNext.Encoders;
 using VennNet;
+using VennNet.Server;
 using Xunit;
 
 namespace VennNetTests;
@@ -97,6 +98,21 @@ public class ImageReaderTests
         Assert.Throws<ArgumentException>(() => reader.EncodeFrames(Array.Empty<byte>(), 1, 2001, 2000));
         Assert.Throws<ArgumentException>(() => reader.EncodeFrames(Array.Empty<byte>(), 6, 2000, 2000));
         Assert.Throws<ArgumentOutOfRangeException>(() => reader.EncodeFrames(image, 1, 3, 3, (ImageRepresentation)99));
+    }
+
+    [SkippableFact]
+    public void ServerDefaultImageMatchesPinnedPyTorch()
+    {
+        string? path = Environment.GetEnvironmentVariable("VENN_READER_MODEL_DIR");
+        Skip.If(string.IsNullOrEmpty(path) || !File.Exists(Path.Combine(path, "onnx", "vision_encoder.onnx_data")),
+            "Set VENN_READER_MODEL_DIR to the ONNX model including vision weights.");
+        using JsonDocument oracle = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "pytorch_reader_oracle.json")));
+        using var readers = new VennServerReaders(path!);
+        byte[] bmp = BmpEncoder.EncodeToByteArray(Image(48, 96), 96, 48, ColorComponents.RedGreenBlue);
+        float[] vector = readers.EncodeImages([bmp], CancellationToken.None)[0];
+        ReaderParityAssertions.Matches(oracle.RootElement.GetProperty("image").GetProperty("vector"), vector,
+            0.999, 0.008, "image-default");
+        Assert.Equal("image-default", EmbeddingGemmaImageReader.DefaultTag.Representation);
     }
 
     private static JsonElement Oracle()

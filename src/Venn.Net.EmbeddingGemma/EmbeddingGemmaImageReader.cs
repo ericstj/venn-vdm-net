@@ -64,6 +64,9 @@ public sealed class EmbeddingGemmaImageReader : IDisposable
         _ => throw new ArgumentOutOfRangeException(nameof(representation)),
     };
 
+    /// <summary>Return the upstream default image representation tag.</summary>
+    public static VectorTag DefaultTag => new("venn-1", VectorTag.Venn1Revision, "image-default", 768, "image");
+
     /// <summary>Encode a contiguous batch of uint8 RGB frames with shared height and width.</summary>
     /// <remarks>Each frame must contain at most four million pixels; the batch is limited to 128 frames and 64 million bytes.</remarks>
     public float[][] EncodeFrames(ReadOnlyMemory<byte> rgb, int count, int height, int width,

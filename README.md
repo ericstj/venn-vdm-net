@@ -108,9 +108,8 @@ reader (about 2.9 GB including the image and audio encoders).
 
 This is a port of upstream's runtime, training and serving features. Known differences:
 
-- **Reader runtime.** The reader runs a pinned ONNX export through ONNX Runtime rather than
-  upstream's PyTorch reader. It matches the ONNX export; equivalence with the PyTorch reader
-  has not been established.
+- **Reader runtime.** The reader runs a pinned ONNX export through ONNX Runtime. Text, image and
+  audio outputs are numerically close to the pinned PyTorch reader.
 - **Training randomness.** Linear, residual and outcome training follow upstream's procedures
   but use .NET random number generators, so weights differ for the same seed. Regression
   training reproduces upstream's NumPy streams exactly.

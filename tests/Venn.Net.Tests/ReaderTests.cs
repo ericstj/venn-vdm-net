@@ -88,4 +88,20 @@ public class ReaderTests
                 $"{probability.Name}: expected {probability.Value.GetDouble()}, got {decision.Probabilities[probability.Name]}");
         Assert.True(Math.Abs(expectedDecision.GetProperty("confidence").GetDouble() - decision.Confidence) < 2e-5);
     }
+
+    [SkippableFact]
+    public void OnnxTextVectorsMatchPinnedPyTorch()
+    {
+        string? path = Environment.GetEnvironmentVariable("VENN_READER_MODEL_DIR");
+        Skip.If(string.IsNullOrEmpty(path), "Set VENN_READER_MODEL_DIR to the ONNX model directory to run the reader test.");
+        using JsonDocument oracle = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "pytorch_reader_oracle.json")));
+        using var reader = EmbeddingGemmaReader.Load(path!);
+        foreach (JsonElement row in oracle.RootElement.GetProperty("texts").EnumerateArray())
+        {
+            EmbeddingPrompt prompt = Enum.Parse<EmbeddingPrompt>(row.GetProperty("prompt").GetString()!);
+            float[] vector = reader.EncodeBatch([row.GetProperty("text").GetString()!], prompt)[0];
+            ReaderParityAssertions.Matches(row.GetProperty("vector"), vector, 0.9997, 0.004,
+                $"{prompt} {row.GetProperty("text").GetString()}");
+        }
+    }
 }

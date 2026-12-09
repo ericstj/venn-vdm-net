@@ -80,5 +80,5 @@ Log-mel preprocessing runs in managed code.
 
 ## Fidelity
 
-The readers match the pinned ONNX export. Equivalence with upstream's PyTorch reader has not been
-established; image results differ slightly from upstream's CUDA bf16 path.
+The ONNX reader is numerically close to the pinned PyTorch reader for text, image and audio inputs.
+The API's default image representation uses the same 280-token image budget as upstream.

@@ -29,6 +29,8 @@
     <None Include="linear_family_oracle.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="gen_linear_family_oracle.py" CopyToOutputDirectory="PreserveNewest" />
     <None Include="reader_oracle.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="pytorch_reader_oracle.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="gen_pytorch_reader_oracle.py" CopyToOutputDirectory="PreserveNewest" />
     <None Include="image_reader_oracle.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="residual_family_*.json;residual_family_*.pt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="gen_residual_family_oracle.py" CopyToOutputDirectory="PreserveNewest" />
