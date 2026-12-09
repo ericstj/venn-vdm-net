@@ -7,7 +7,7 @@
 A C# (`net10.0`) port of [Venn](https://github.com/markrussinovich/venn-vdm)
 **vector decision models**. A frozen reader turns content into an embedding
 once; a small decision layer then answers typed questions over those vectors in
-microseconds, without calling a language model per decision. No Python at runtime.
+microseconds, without calling a language model per decision.
 
 Ported from upstream commit [`f10c2c9`](https://github.com/markrussinovich/venn-vdm/tree/f10c2c9)
 and validated against upstream outputs. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
@@ -20,11 +20,26 @@ for attribution.
 
 | Package | Description |
 | --- | --- |
-| [`Venn.Net`](src/Venn.Net/README.md) | The decision layer: the `venn-1` head, calibration, outcome stores and adapters, trainable families, geometric decisions and the HTTP client. Pure managed, no native dependency. |
+| [`Venn.Net`](src/Venn.Net/README.md) | The decision layer: the `venn-1` head, calibration, outcome stores and adapters, trainable families, geometric decisions and the HTTP client. |
 | [`Venn.Net.EmbeddingGemma`](src/Venn.Net.EmbeddingGemma/README.md) | EmbeddingGemma 2 text, image and audio readers on ONNX Runtime, with a `Microsoft.Extensions.AI` embedding generator. |
 | [`Venn.Net.Faiss`](src/Venn.Net.Faiss/README.md) | FAISS outcome and vector-reader adapters. |
 | [`Venn.Net.LanceDB`](src/Venn.Net.LanceDB/README.md) | LanceDB outcome and vector-reader adapters. |
 | [`Venn.Net.Server`](src/Venn.Net.Server/README.md) | The `venn` .NET tool: Decisions API server, MCP bridge, playground, demos and the VennSpace-1 benchmark. |
+
+## Requirements
+
+All packages target .NET 10. Native runtimes come with their NuGet dependencies:
+
+| Package | Native runtime | Platforms |
+| --- | --- | --- |
+| `Venn.Net` | None | Anywhere .NET 10 runs |
+| `Venn.Net.EmbeddingGemma`, `Venn.Net.Server` | ONNX Runtime (CPU) | win-x64, win-arm64, linux-x64, linux-arm64, osx-arm64 |
+| `Venn.Net.Faiss` | FAISS (`Faiss.NET.Native`); Linux also needs `libopenblas0` and `libgomp1` | Windows, Linux and macOS on x64 and arm64 |
+| `Venn.Net.LanceDB` | LanceDB | win-x64, linux-x64, osx-arm64 |
+
+Text decisions need the `venn-1` head and the EmbeddingGemma 2 reader (about 1.1 GB for text,
+2.9 GB with the image and audio encoders). Everything runs on CPU; `venn benchmark --cuda` also
+needs the ONNX Runtime CUDA provider and a matching CUDA install.
 
 ## Features
 
@@ -130,7 +145,8 @@ variables:
 | `VENN_RUN_DATASET_TESTS=1` | Dataset-backed tests. |
 | `VENN_PGVECTOR_CONNECTION_STRING`, `VENN_QDRANT_ENDPOINT`, `VENN_WEAVIATE_ENDPOINT` | Live adapter tests. |
 
-Python is used only to regenerate oracle fixtures (`tests/Venn.Net.Tests/gen_*.py`).
+Regenerating the oracle fixtures (`tests/Venn.Net.Tests/gen_*.py`) and the upstream
+interoperability tests need Python with upstream's dependencies.
 
 ## Benchmarks
 

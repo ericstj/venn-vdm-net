@@ -12,6 +12,12 @@
 dotnet add package Venn.Net.Faiss --prerelease
 ```
 
+## Requirements
+
+.NET 10 and the native FAISS library from `Faiss.NET.Native` (Windows, Linux and macOS on x64
+and arm64). On Linux, also install OpenBLAS and OpenMP, for example
+`sudo apt-get install libopenblas0 libgomp1`.
+
 ## Usage
 
 - `FaissOutcomeAdapter` implements `IOutcomeAdapter` over per-option FAISS partitions, for use

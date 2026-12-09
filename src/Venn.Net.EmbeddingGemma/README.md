@@ -2,7 +2,7 @@
 
 EmbeddingGemma 2 text, image and audio readers for [Venn.Net](https://www.nuget.org/packages/Venn.Net),
 running the pinned ONNX export through ONNX Runtime. Produces the 768-dimensional `venn-1`
-classification vectors the decision layer expects. No Python at runtime.
+classification vectors the decision layer expects.
 
 > Unofficial community port. See the [project repository](https://github.com/ericstj/venn-vdm-net)
 > for attribution.
@@ -12,6 +12,12 @@ classification vectors the decision layer expects. No Python at runtime.
 ```pwsh
 dotnet add package Venn.Net.EmbeddingGemma
 ```
+
+## Requirements
+
+.NET 10 and ONNX Runtime (CPU), which comes with the `Microsoft.ML.OnnxRuntime` dependency for
+win-x64, win-arm64, linux-x64, linux-arm64 and osx-arm64. The model files below are downloaded
+separately.
 
 ## Getting the model
 

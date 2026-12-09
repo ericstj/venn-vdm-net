@@ -2,7 +2,7 @@
 
 Checkpoint: 2026-12-08. The .NET port targets upstream
 [`f10c2c9`](https://github.com/markrussinovich/venn-vdm/commit/f10c2c91bafb763283d7ceee6bc5c3e2e1f7dcc3),
-which was still upstream `main` at the last fetch. Runtime inference and training do not require Python.
+which was still upstream `main` at the last fetch.
 This is a working port, not a claim of exact upstream equivalence.
 
 ## Implemented and verified
@@ -24,7 +24,7 @@ Validation evidence:
 - Both demo modes consumed one million rows; red-team evaluated 352 candidates across 32 cases.
 - Full CUDA VennSpace run embedded 32,565 distinct texts and passed all ten upstream reference-interval
   checks. This establishes benchmark consistency, not reader equivalence.
-- Four Python family interoperability tests passed; Python is verification-only.
+- Four upstream family interoperability tests passed.
 - Upstream JavaScript client exercised Choice, Noul and Score against the .NET server.
 - Formatting and diff checks were verified before the implementation commits.
 
@@ -54,6 +54,5 @@ Managed training need not be bitwise identical to PyTorch, and Muon uses doubles
 
 ## Resuming
 
-Start with the live adapter checks before expanding parity scope. Keep runtime operation
-Python-free. Model weights, local datasets, validation outputs and virtual environments are ignored
+Start with the live adapter checks before expanding parity scope. Model weights, local datasets, validation outputs and virtual environments are ignored
 and are not included in the GitHub source repository.

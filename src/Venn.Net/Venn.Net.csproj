@@ -11,7 +11,7 @@
   <PropertyGroup Label="Packaging">
     <PackageId>Venn.Net</PackageId>
     <EnablePackageValidation>true</EnablePackageValidation>
-    <Description>Vector decision models for .NET: the venn-1 generic head, outcome stores, trainable Choice, regression and outcome families, and geometric decisions over embedding vectors. Pure managed, no native dependency.</Description>
+    <Description>Vector decision models for .NET: the venn-1 generic head, outcome stores, trainable Choice, regression and outcome families, and geometric decisions over embedding vectors.</Description>
     <PackageTags>venn;vdm;vector-decision-model;embeddings;decisions;classification;machine-learning</PackageTags>
   </PropertyGroup>
 

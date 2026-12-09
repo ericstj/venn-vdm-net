@@ -2,7 +2,7 @@
 
 The `venn` .NET tool: a local, upstream-compatible Decisions API server for
 [Venn.Net](https://www.nuget.org/packages/Venn.Net), plus an MCP bridge, browser playground,
-demos, red-team suite and the VennSpace-1 benchmark. No Python at runtime.
+demos, red-team suite and the VennSpace-1 benchmark.
 
 > Unofficial community port. See the [project repository](https://github.com/ericstj/venn-vdm-net)
 > for attribution.
@@ -12,6 +12,16 @@ demos, red-team suite and the VennSpace-1 benchmark. No Python at runtime.
 ```pwsh
 dotnet tool install -g Venn.Net.Server
 ```
+
+## Requirements
+
+- .NET 10 on win-x64, win-arm64, linux-x64, linux-arm64 or osx-arm64 (the platforms ONNX
+  Runtime ships for).
+- The `venn-1` head and EmbeddingGemma 2 reader for text decisions, about 1.1 GB for text and
+  2.9 GB with the image and audio encoders. `quickstart` and `sweep` need no models.
+- `benchmark --cuda` also needs the ONNX Runtime CUDA provider (`onnxruntime_providers_cuda`, from
+  `Microsoft.ML.OnnxRuntime.Gpu`) and a matching CUDA and cuDNN install; the tool ships the CPU
+  runtime only.
 
 ## Commands
 

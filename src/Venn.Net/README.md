@@ -2,8 +2,8 @@
 
 The decision layer of [Venn](https://github.com/markrussinovich/venn-vdm) vector decision
 models for .NET: the published `venn-1` head, calibration, outcome stores and adapters,
-trainable families, geometric decisions and the HTTP client. Pure managed (`net10.0`),
-no native dependency. Pair it with `Venn.Net.EmbeddingGemma` to embed text, images and audio.
+trainable families, geometric decisions and the HTTP client. Pair it with
+`Venn.Net.EmbeddingGemma` to embed text, images and audio.
 
 > Unofficial community port of upstream commit `f10c2c9`. See the
 > [project repository](https://github.com/ericstj/venn-vdm-net) for attribution.
@@ -13,6 +13,11 @@ no native dependency. Pair it with `Venn.Net.EmbeddingGemma` to embed text, imag
 ```pwsh
 dotnet add package Venn.Net
 ```
+
+## Requirements
+
+.NET 10. Managed code only, so it runs anywhere .NET 10 runs. The `venn-1` head is downloaded
+separately (`venn download-model`).
 
 ## Vector decisions
 

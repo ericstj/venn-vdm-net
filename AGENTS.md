@@ -7,16 +7,15 @@ publishing; everything up to that point can be agent-driven.
 ## What this project is
 
 A C# port of [Venn](https://github.com/markrussinovich/venn-vdm) vector decision models at
-upstream commit `f10c2c9`. Unofficial, not affiliated with the upstream authors. Python is used
-only to regenerate test oracles, never at runtime. The core `Venn.Net` package must stay pure
-managed with no native dependency; native runtimes (ONNX Runtime, FAISS, LanceDB) belong in the
-satellite packages.
+upstream commit `f10c2c9`. Unofficial, not affiliated with the upstream authors. The core
+`Venn.Net` package has no native dependency; native runtimes (ONNX Runtime, FAISS, LanceDB) belong
+in the satellite packages. Python appears only in test-oracle tooling.
 
 ## Repository map
 
 | Path | Purpose |
 | --- | --- |
-| `src/Venn.Net/` | The decision layer (pure managed). |
+| `src/Venn.Net/` | The decision layer (no native dependency). |
 | `src/Venn.Net.EmbeddingGemma/` | ONNX Runtime readers. |
 | `src/Venn.Net.Faiss/`, `src/Venn.Net.LanceDB/` | Native vector-store adapters. |
 | `src/Venn.Net.Server/` | The `venn` .NET tool and HTTP server. |
@@ -53,7 +52,7 @@ Rules:
 - Behavior should match upstream at the pinned commit; document intentional differences in the
   README's Scope section.
 - Agents **open PRs**; they do **not** merge their own PRs and do **not** publish.
-- Keep changes surgical; do not add native dependencies or Python runtime dependencies to `Venn.Net`.
+- Keep changes surgical; do not add native dependencies to `Venn.Net`.
 - Comments describe the final state of the code, not the diff.
 
 ## Dependency hygiene

@@ -12,6 +12,11 @@ using the community LanceDB binding.
 dotnet add package Venn.Net.LanceDB
 ```
 
+## Requirements
+
+.NET 10 and the native LanceDB library from the `LanceDB` package (win-x64, linux-x64 and
+osx-arm64).
+
 ## Usage
 
 ```csharp
