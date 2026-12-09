@@ -3,6 +3,8 @@
 An in-progress .NET port of [Venn](https://github.com/markrussinovich/venn-vdm)
 at upstream commit `f10c2c9`. It runs without a Python dependency.
 
+See [port progress and remaining work](PROGRESS.md) for the latest checkpoint and validation limits.
+
 Currently implemented:
 
 - The published venn-1 cosine-abstention head, with prepared Choice, Score and Noul questions.
