@@ -8,7 +8,98 @@ on:
     branches: [ main ]
 
 jobs:
-  build:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install native dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libopenblas0 libgomp1
+
+      - name: Restore
+        run: dotnet restore Venn.Net.sln
+
+      - name: Build
+        run: dotnet build Venn.Net.sln -c Release --no-restore
+
+      - name: Test
+        run: dotnet test Venn.Net.sln -c Release --no-build --verbosity normal
+
+  adapters:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      qdrant:
+        image: qdrant/qdrant:v1.15.4
+        ports:
+          - 6333:6333
+      weaviate:
+        image: semitechnologies/weaviate:1.30.5
+        env:
+          AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: 'true'
+          DEFAULT_VECTORIZER_MODULE: none
+          PERSISTENCE_DATA_PATH: /var/lib/weaviate
+          CLUSTER_HOSTNAME: node1
+          DISABLE_TELEMETRY: 'true'
+        ports:
+          - 8080:8080
+    env:
+      VENN_PGVECTOR_CONNECTION_STRING: Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=postgres
+      VENN_QDRANT_ENDPOINT: http://localhost:6333
+      VENN_WEAVIATE_ENDPOINT: http://localhost:8080
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install native dependencies
+        run: sudo apt-get update && sudo apt-get install -y libopenblas0 libgomp1
+
+      - name: Restore
+        run: dotnet restore Venn.Net.sln
+
+      - name: Build
+        run: dotnet build Venn.Net.sln -c Release --no-restore
+
+      - name: Enable pgvector
+        run: docker exec "${{ job.services.postgres.id }}" psql -U postgres -c "CREATE EXTENSION IF NOT EXISTS vector;"
+
+      - name: Wait for vector services
+        run: |
+          for endpoint in http://localhost:6333/healthz http://localhost:8080/v1/.well-known/ready; do
+            for attempt in {1..60}; do
+              if curl --fail --silent "$endpoint" >/dev/null; then break; fi
+              sleep 2
+            done
+            curl --fail --silent "$endpoint" >/dev/null
+          done
+
+      - name: Test live adapters
+        run: dotnet test tests/Venn.Net.Tests/Venn.Net.Tests.csproj -c Release --no-build --filter 'FullyQualifiedName~PgVectorOutcomeAdapterTests|FullyQualifiedName~QdrantOutcomeAdapterTests|FullyQualifiedName~WeaviateAdapterTests' --verbosity normal
+
+  package:
+    needs: [test, adapters]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -24,10 +115,12 @@ jobs:
         id: ver
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            echo "arg=-p:VersionPrefix=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            version="${GITHUB_REF_NAME#v}"
           else
-            echo "arg=" >> "$GITHUB_OUTPUT"
+            version="0.1.0"
           fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "arg=-p:VersionPrefix=$version" >> "$GITHUB_OUTPUT"
 
       - name: Restore
         run: dotnet restore Venn.Net.sln
@@ -35,14 +128,18 @@ jobs:
       - name: Build
         run: dotnet build Venn.Net.sln -c Release --no-restore ${{ steps.ver.outputs.arg }}
 
-      - name: Test
-        run: dotnet test Venn.Net.sln -c Release --no-build --verbosity normal
-
       - name: Pack
         run: |
           for project in Venn.Net Venn.Net.EmbeddingGemma Venn.Net.Faiss Venn.Net.LanceDB Venn.Net.Server; do
             dotnet pack "src/$project/$project.csproj" -c Release --no-build -o artifacts ${{ steps.ver.outputs.arg }}
           done
+
+      - name: Install and smoke-test tool
+        run: |
+          dotnet tool install --tool-path "$RUNNER_TEMP/venn-tool" --add-source artifacts --version "${{ steps.ver.outputs.version }}" Venn.Net.Server
+          echo "$RUNNER_TEMP/venn-tool" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/venn-tool/venn" --help
+          "$RUNNER_TEMP/venn-tool/venn" quickstart
 
       - name: Upload package artifacts
         uses: actions/upload-artifact@v7
