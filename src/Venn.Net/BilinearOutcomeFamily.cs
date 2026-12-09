@@ -193,7 +193,7 @@ public sealed class BilinearOutcomeFamily
     private static Dictionary<string, object?> MakeReport(BilinearOutcomeHead head, OutcomeHeadTrainingReport? report)
     {
         if (report is null) return new Dictionary<string, object?>();
-        return new Dictionary<string, object?>
+        var metadata = new Dictionary<string, object?>
         {
             ["parameters"] = head.ParameterCount,
             ["rank"] = head.Rank,
@@ -223,6 +223,9 @@ public sealed class BilinearOutcomeFamily
                 ["store_greedy_agreement_with_stored_option"] = report.StoreGreedyAgreementWithStoredOption
             }
         };
+        if (report.MuonLearningRate is { } rate)
+            metadata["hyperparameters"] = new Dictionary<string, object?> { ["optimizer"] = "muon", ["muon_lr"] = rate };
+        return metadata;
     }
 
     private static Dictionary<string, object?> CloneMetadata(Dictionary<string, object?> source)

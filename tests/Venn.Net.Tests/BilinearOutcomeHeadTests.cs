@@ -6,6 +6,19 @@ namespace VennNetTests;
 public class BilinearOutcomeHeadTests
 {
     [Fact]
+    public void MuonMatrixMatchesFloat64ReferenceWithMomentumAndTranspose()
+    {
+        var optimizer = new MuonMatrix(3, 2);
+        double[] weights = [0.2, -0.4, 0.3, 0.1, -0.2, 0.5];
+        optimizer.Step(weights, [0.5, -0.3, -0.2, 0.1, 0.4, 0.3], 0.5, 0.03, 0.01);
+        optimizer.Step(weights, [0.2, 0.6, -0.8, 0.4, 0.1, -0.5], 0.5, 0.03, 0.01);
+
+        double[] expected = [0.155085723382244, -0.403575021782603, 0.337782457121045,
+            0.080278173175241, -0.230174693439724, 0.49524878277186];
+        for (int i = 0; i < expected.Length; i++) Assert.Equal(expected[i], weights[i], 12);
+    }
+
+    [Fact]
     public void BilinearHeadLearnsOptionPreferences()
     {
         var states = new List<float[]>();
@@ -56,10 +69,13 @@ public class BilinearOutcomeHeadTests
     }
 
     [Theory]
-    [InlineData(OutcomeTrainingObjective.BehaviorCloning, false)]
-    [InlineData(OutcomeTrainingObjective.AdvantageWeightedRegression, false)]
-    [InlineData(OutcomeTrainingObjective.AdvantageWeightedRegression, true)]
-    public void CompiledHeadUsesHeldOutChunksAndLearnsTheOutcomePolicy(OutcomeTrainingObjective objective, bool minimize)
+    [InlineData(OutcomeTrainingObjective.BehaviorCloning, false, OutcomeTrainingOptimizer.AdamW)]
+    [InlineData(OutcomeTrainingObjective.AdvantageWeightedRegression, false, OutcomeTrainingOptimizer.AdamW)]
+    [InlineData(OutcomeTrainingObjective.AdvantageWeightedRegression, true, OutcomeTrainingOptimizer.AdamW)]
+    [InlineData(OutcomeTrainingObjective.BehaviorCloning, false, OutcomeTrainingOptimizer.Muon)]
+    [InlineData(OutcomeTrainingObjective.AdvantageWeightedRegression, false, OutcomeTrainingOptimizer.Muon)]
+    public void CompiledHeadUsesHeldOutChunksAndLearnsTheOutcomePolicy(OutcomeTrainingObjective objective, bool minimize,
+        OutcomeTrainingOptimizer optimizer)
     {
         var tag = new VectorTag("experimental:test", new string('a', 40), "demo", 3);
         var store = new OutcomeStore(tag);
@@ -76,7 +92,7 @@ public class BilinearOutcomeHeadTests
         }
         for (int i = 0; i < 25; i++) store.Add("unused", $"unused-{i}", [1, 0, 0], 100);
 
-        OutcomeHeadTrainingResult result = store.FitHead(labels, objective, minimize: minimize, k: 5,
+        OutcomeHeadTrainingResult result = store.FitHead(labels, optimizer, objective: objective, minimize: minimize, k: 5,
             rank: 3, maxEpochs: 60, patience: 6, batchSize: 32, learningRate: 0.03, seed: 3);
         OutcomeHeadTrainingReport report = result.Report;
         Assert.Equal(600, report.TotalRecords);
@@ -89,12 +105,35 @@ public class BilinearOutcomeHeadTests
         Assert.InRange(report.ReportAgreementWithLabels, 0, 1);
         if (objective == OutcomeTrainingObjective.AdvantageWeightedRegression) Assert.True(report.Tau > 0);
         else Assert.Null(report.Tau);
+        if (optimizer == OutcomeTrainingOptimizer.Muon)
+        {
+            Assert.Equal(0.03, report.MuonLearningRate);
+            string path = Path.Combine(Path.GetTempPath(), $"venn-muon-{Guid.NewGuid():N}.pt");
+            try
+            {
+                new BilinearOutcomeFamily(result.Head, tag, objective, minimize: minimize, report: report).Save(path);
+                BilinearOutcomeFamily loaded = BilinearOutcomeFamily.Load(path);
+                Assert.Equal(0.03, loaded.Report.GetProperty("hyperparameters").GetProperty("muon_lr").GetDouble());
+                Assert.Equal(result.Head.Decide([1, 0, 0]), loaded.Decide([1, 0, 0], tag));
+            }
+            finally { File.Delete(path); }
+        }
+        else Assert.Null(report.MuonLearningRate);
         for (int i = 0; i < labels.Length; i++)
         {
             var vector = new float[labels.Length];
             vector[i] = 1;
             Assert.Equal(labels[i], result.Head.Decide(vector));
         }
+    }
+
+    [Fact]
+    public void AdamWRejectsAMuonRateAndMuonRejectsNonfiniteRates()
+    {
+        var store = new OutcomeStore(new VectorTag("experimental:test", new string('a', 40), "demo", 2));
+
+        Assert.Throws<ArgumentException>(() => store.FitHead(["a"], OutcomeTrainingOptimizer.AdamW, muonLearningRate: 0.01));
+        Assert.Throws<ArgumentOutOfRangeException>(() => store.FitHead(["a"], OutcomeTrainingOptimizer.Muon, muonLearningRate: double.NaN));
     }
 
     [Fact]

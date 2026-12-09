@@ -564,6 +564,11 @@ are not bit-for-bit identical to upstream. `FitBehaviorCloningHead` is a simpler
 unvalidated fit requiring at least 10 cases; rows without a supported winner use the
 first option as their target.
 
+AdamW remains the default. Pass `optimizer: OutcomeTrainingOptimizer.Muon` to `FitHead`
+to opt into Muon for the two weight matrices and keep AdamW for the scalar bias. An optional
+`muonLearningRate` overrides the matrix learning rate. This experimental path uses managed
+double-precision arithmetic, not PyTorch's bfloat16 iteration, and makes no quality or speed claim.
+
 Outcome families use upstream's CPU float32 PyTorch `.pt` layout. The loader supports
 the protocol-2, float32 tensor subset emitted by upstream, validates shapes and sizes,
 and does not execute pickle code; other PyTorch archive types are rejected. Saving

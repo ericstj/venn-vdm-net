@@ -166,6 +166,16 @@ public sealed class OutcomeStore : IOutcomeAdapter
         IReadOnlyList<float[]>? optionVectors = null, bool minimize = false, int k = 11,
         bool exactMatch = false, double? unsupportedValue = null, int rank = 16, int maxEpochs = 20,
         int patience = 3, int batchSize = 4096, double learningRate = 0.001, double weightDecay = 0.01, int seed = 0)
+        => FitHead(options, OutcomeTrainingOptimizer.AdamW, null, objective, optionVectors, minimize, k, exactMatch,
+            unsupportedValue, rank, maxEpochs, patience, batchSize, learningRate, weightDecay, seed);
+
+    /// <summary>Compile stored outcomes using the selected optimizer for the bilinear head.</summary>
+    public OutcomeHeadTrainingResult FitHead(IReadOnlyList<string> options,
+        OutcomeTrainingOptimizer optimizer, double? muonLearningRate = null,
+        OutcomeTrainingObjective objective = OutcomeTrainingObjective.AdvantageWeightedRegression,
+        IReadOnlyList<float[]>? optionVectors = null, bool minimize = false, int k = 11,
+        bool exactMatch = false, double? unsupportedValue = null, int rank = 16, int maxEpochs = 20,
+        int patience = 3, int batchSize = 4096, double learningRate = 0.001, double weightDecay = 0.01, int seed = 0)
     {
         ArgumentNullException.ThrowIfNull(options);
         if (options.Count is < 1 or > 256 || options.Any(option => string.IsNullOrEmpty(option) || option == "none") ||
@@ -177,6 +187,7 @@ public sealed class OutcomeStore : IOutcomeAdapter
         if (!double.IsFinite(learningRate) || learningRate <= 0 || !double.IsFinite(weightDecay) || weightDecay < 0 ||
             (unsupportedValue is not null && !double.IsFinite(unsupportedValue.Value)))
             throw new ArgumentOutOfRangeException(nameof(learningRate), "Fitting settings and utility priors must be finite.");
+        double? matrixRate = MuonMatrix.Validate(optimizer, learningRate, muonLearningRate);
         if (optionVectors is not null && (optionVectors.Count != options.Count || optionVectors.Count == 0 ||
             optionVectors[0] is null || optionVectors[0].Length == 0 || optionVectors.Any(vector =>
                 vector is null || vector.Length != optionVectors[0].Length || vector.Any(value => !float.IsFinite(value)))))
@@ -239,7 +250,7 @@ public sealed class OutcomeStore : IOutcomeAdapter
             weights = outcomes.Select((value, row) => Math.Exp(Math.Min(Math.Log(20), sign * (value - baseline[row]) / tau.Value))).ToArray();
         }
         BilinearOutcomeHead.TrainingFit fit = BilinearOutcomeHead.FitWithValidation(states, targets, labels, optionVectors,
-            weights, rank, maxEpochs, batchSize, learningRate, weightDecay, seed, split, patience);
+            weights, rank, maxEpochs, batchSize, learningRate, weightDecay, seed, split, patience, optimizer, matrixRate);
         int[] reportRows = Enumerable.Range(0, states.Length).Where(row => split[row] == 2).ToArray();
         int labelMatches = 0, actionMatches = 0;
         foreach (int row in reportRows)
@@ -252,7 +263,8 @@ public sealed class OutcomeStore : IOutcomeAdapter
             split.Count(value => value == 1), reportRows.Length, fit.Epochs, fit.BestEpoch, fit.ValidationLosses,
             fit.TrainLoss, fit.ValidationLoss!.Value, fit.ReportLoss!.Value,
             (double)labelMatches / reportRows.Length, (double)actionMatches / reportRows.Length,
-            (double)greedy.Where((value, row) => value == actions[row]).Count() / states.Length, tau);
+            (double)greedy.Where((value, row) => value == actions[row]).Count() / states.Length, tau)
+        { MuonLearningRate = matrixRate };
         return new OutcomeHeadTrainingResult(fit.Head, report);
     }
 
@@ -613,4 +625,8 @@ public sealed record OutcomeHeadTrainingReport(OutcomeTrainingObjective Objectiv
     int TrainRecords, int ValidationRecords, int ReportRecords, int Epochs, int BestEpoch,
     IReadOnlyList<double> ValidationLosses, double TrainLoss, double ValidationLoss, double ReportLoss,
     double ReportAgreementWithLabels, double ReportAgreementWithStoredOption, double StoreGreedyAgreementWithStoredOption,
-    double? Tau);
+    double? Tau)
+{
+    /// <summary>The experimental Muon matrix learning rate, or null for AdamW.</summary>
+    public double? MuonLearningRate { get; init; }
+}

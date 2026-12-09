@@ -40,7 +40,7 @@ public sealed class BilinearOutcomeHead
     /// <param name="weights">Optional positive per-example loss weights.</param>
     /// <param name="rank">Bilinear rank.</param>
     /// <param name="epochs">Full training passes.</param>
-    /// <param name="batchSize">Examples per AdamW update.</param>
+    /// <param name="batchSize">Examples per optimizer update.</param>
     /// <param name="learningRate">AdamW learning rate.</param>
     /// <param name="weightDecay">AdamW decoupled weight decay.</param>
     /// <param name="seed">Initialization and shuffle seed.</param>
@@ -49,17 +49,27 @@ public sealed class BilinearOutcomeHead
         IReadOnlyList<double>? weights = null, int rank = 16, int epochs = 20, int batchSize = 4096,
         double learningRate = 0.001, double weightDecay = 0.01, int seed = 0)
         => FitCore(states, actions, labels, optionVectors, weights, rank, epochs, batchSize,
-            learningRate, weightDecay, seed, split: null, patience: 0).Head;
+            learningRate, weightDecay, seed, split: null, patience: 0, OutcomeTrainingOptimizer.AdamW, null).Head;
+
+    /// <summary>Fit a bilinear head with an explicit choice of optimizer.</summary>
+    public static BilinearOutcomeHead Fit(IReadOnlyList<float[]> states, IReadOnlyList<int> actions,
+        IReadOnlyList<string> labels, OutcomeTrainingOptimizer optimizer, double? muonLearningRate = null,
+        IReadOnlyList<float[]>? optionVectors = null, IReadOnlyList<double>? weights = null, int rank = 16,
+        int epochs = 20, int batchSize = 4096, double learningRate = 0.001, double weightDecay = 0.01, int seed = 0)
+        => FitCore(states, actions, labels, optionVectors, weights, rank, epochs, batchSize, learningRate,
+            weightDecay, seed, split: null, patience: 0, optimizer, muonLearningRate).Head;
 
     internal static TrainingFit FitWithValidation(IReadOnlyList<float[]> states, IReadOnlyList<int> actions,
         IReadOnlyList<string> labels, IReadOnlyList<float[]>? optionVectors, IReadOnlyList<double>? weights,
-        int rank, int epochs, int batchSize, double learningRate, double weightDecay, int seed, int[] split, int patience)
+        int rank, int epochs, int batchSize, double learningRate, double weightDecay, int seed, int[] split, int patience,
+        OutcomeTrainingOptimizer optimizer, double? muonLearningRate)
         => FitCore(states, actions, labels, optionVectors, weights, rank, epochs, batchSize,
-            learningRate, weightDecay, seed, split, patience);
+            learningRate, weightDecay, seed, split, patience, optimizer, muonLearningRate);
 
     private static TrainingFit FitCore(IReadOnlyList<float[]> states, IReadOnlyList<int> actions,
         IReadOnlyList<string> labels, IReadOnlyList<float[]>? optionVectors, IReadOnlyList<double>? weights,
-        int rank, int epochs, int batchSize, double learningRate, double weightDecay, int seed, int[]? split, int patience)
+        int rank, int epochs, int batchSize, double learningRate, double weightDecay, int seed, int[]? split, int patience,
+        OutcomeTrainingOptimizer optimizer, double? muonLearningRate)
     {
         ArgumentNullException.ThrowIfNull(states);
         ArgumentNullException.ThrowIfNull(actions);
@@ -73,6 +83,7 @@ public sealed class BilinearOutcomeHead
             throw new ArgumentOutOfRangeException(nameof(rank));
         if (!double.IsFinite(learningRate) || learningRate <= 0 || !double.IsFinite(weightDecay) || weightDecay < 0)
             throw new ArgumentOutOfRangeException(nameof(learningRate));
+        double? matrixRate = MuonMatrix.Validate(optimizer, learningRate, muonLearningRate);
         if (weights is not null && (weights.Count != states.Count ||
             weights.Any(w => !double.IsFinite(w) || (split is null ? w <= 0 : w < 0))))
             throw new ArgumentException("Provide one valid finite weight per example.", nameof(weights));
@@ -115,8 +126,11 @@ public sealed class BilinearOutcomeHead
         var losses = new double[epochs + 1];
         losses[0] = model.Loss(parameters, stateValues, targetData, lossWeights, optionProjections, trainRows);
         var gradient = new double[parameters.Length];
-        var firstMoment = new double[parameters.Length];
-        var secondMoment = new double[parameters.Length];
+        int adamStart = matrixRate is null ? 0 : model.Bias;
+        var firstMoment = new double[parameters.Length - adamStart];
+        var secondMoment = new double[firstMoment.Length];
+        var leftMuon = matrixRate is null ? null : new MuonMatrix(rank, stateDimensions);
+        var rightMuon = matrixRate is null ? null : new MuonMatrix(rank, optionDimensions);
         int chunks = (Math.Min(batchSize, trainRows.Length) + ChunkRows - 1) / ChunkRows;
         double[][] partials = Enumerable.Range(0, chunks).Select(_ => new double[model.PartialLength]).ToArray();
         int[] order = (int[])trainRows.Clone();
@@ -141,7 +155,15 @@ public sealed class BilinearOutcomeHead
                         order.AsSpan(start, Math.Min(ChunkRows, offset + count - start)), partials[chunk]);
                 });
                 model.Combine(partials.AsSpan(0, used), gradient);
-                VectorMath.AdamW(parameters, gradient, 1 / Math.Max(weightTotal, 1e-9), firstMoment, secondMoment, ++step, learningRate, weightDecay);
+                double gradientScale = 1 / Math.Max(weightTotal, 1e-9);
+                if (matrixRate is double rate)
+                {
+                    leftMuon!.Step(parameters.AsSpan(0, model.Right), gradient.AsSpan(0, model.Right), gradientScale, rate, weightDecay);
+                    rightMuon!.Step(parameters.AsSpan(model.Right, model.Bias - model.Right),
+                        gradient.AsSpan(model.Right, model.Bias - model.Right), gradientScale, rate, weightDecay);
+                }
+                VectorMath.AdamW(parameters.AsSpan(adamStart), gradient.AsSpan(adamStart), gradientScale, firstMoment,
+                    secondMoment, ++step, learningRate, weightDecay);
             }
             epochCount = epoch + 1;
             losses[epochCount] = model.Loss(parameters, stateValues, targetData, lossWeights, optionProjections, trainRows);
