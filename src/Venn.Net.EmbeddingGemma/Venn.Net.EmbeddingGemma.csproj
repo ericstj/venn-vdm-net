@@ -1,31 +1,29 @@
 <Project Sdk="Microsoft.NET.Sdk">
+
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-    <LangVersion>latest</LangVersion>
+    <Optimize>true</Optimize>
     <RootNamespace>VennNet</RootNamespace>
     <AssemblyName>Venn.Net.EmbeddingGemma</AssemblyName>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <PropertyGroup Label="Packaging">
     <PackageId>Venn.Net.EmbeddingGemma</PackageId>
-    <Version>0.1.0</Version>
-    <Authors>ericstj</Authors>
-    <Description>EmbeddingGemma 2 text, image and audio embeddings for Venn.Net using ONNX Runtime.</Description>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageProjectUrl>https://github.com/ericstj/venn-vdm-net</PackageProjectUrl>
-    <RepositoryUrl>https://github.com/ericstj/venn-vdm-net</RepositoryUrl>
-    <RepositoryType>git</RepositoryType>
-    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <Description>EmbeddingGemma 2 text, image and audio readers for Venn.Net using ONNX Runtime, with a Microsoft.Extensions.AI embedding generator.</Description>
+    <PackageTags>venn;embeddinggemma;embeddings;onnx;multimodal;machine-learning</PackageTags>
   </PropertyGroup>
   <ItemGroup>
-    <InternalsVisibleTo Include="Venn.Net.Tests" />
-    <InternalsVisibleTo Include="Venn.Net.Server" />
+    <InternalsVisibleTo Include="Venn.Net.Tests" Key="$(OpenPublicKey)" />
+    <InternalsVisibleTo Include="Venn.Net.Server" Key="$(OpenPublicKey)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.AI.Abstractions" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime" />
     <PackageReference Include="Microsoft.ML.Tokenizers" />
     <PackageReference Include="StbImageNext" />
     <ProjectReference Include="..\Venn.Net\Venn.Net.csproj" />
-    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
-    <None Include="..\..\THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="\" />
   </ItemGroup>
+
 </Project>

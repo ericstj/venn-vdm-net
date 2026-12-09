@@ -1,20 +1,39 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
+
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-    <Version>0.1.0</Version>
     <RootNamespace>VennNet.Server</RootNamespace>
     <AssemblyName>Venn.Net.Server</AssemblyName>
-    <Description>Local HTTP host for the Venn .NET Decisions API.</Description>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IsPackable>true</IsPackable>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>venn</ToolCommandName>
   </PropertyGroup>
+
+  <PropertyGroup Label="Packaging">
+    <PackageId>Venn.Net.Server</PackageId>
+    <Description>The venn command-line tool for .NET: a local Decisions API server, MCP bridge, playground, demos, red-team suite and VennSpace benchmark over the venn-1 head and EmbeddingGemma 2 reader.</Description>
+    <PackageTags>venn;vdm;cli;dotnet-tool;decisions;embeddings;mcp;machine-learning</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Venn.Net.Tests" Key="$(OpenPublicKey)" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Parquet.Net" />
     <ProjectReference Include="..\Venn.Net.EmbeddingGemma\Venn.Net.EmbeddingGemma.csproj" />
-    <InternalsVisibleTo Include="Venn.Net.Tests" />
   </ItemGroup>
+
   <ItemGroup>
-    <None Include="..\..\benchmarks\vennspace-v1.json" Link="benchmarks\vennspace-v1.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\bench\vennspace-v1.json" Link="benchmarks\vennspace-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="Playground.html" LogicalName="Venn.Playground.html" />
   </ItemGroup>
+
+  <!-- .NET tools never run on mobile; drop ONNX Runtime's iOS and Android binaries from the tool package. -->
+  <Target Name="ExcludeMobileNativeAssets" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '^runtimes[\\/](ios|android)[\\/]'))" />
+    </ItemGroup>
+  </Target>
+
 </Project>

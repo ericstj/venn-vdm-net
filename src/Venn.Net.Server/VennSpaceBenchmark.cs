@@ -140,7 +140,7 @@ internal static class VennSpaceBenchmark
     private static async Task WriteJsonAsync(string path, JsonNode node)
         => await File.WriteAllTextAsync(path, node.ToJsonString(JsonOptions) + Environment.NewLine).ConfigureAwait(false);
 
-    internal const string Usage = "Usage: Venn.Net.Server benchmark --output PATH --cache PATH [--reader-dir PATH] [--protocol PATH] [--cuda] [--help]";
+    internal const string Usage = "venn benchmark --output PATH --cache PATH [--reader-dir PATH] [--protocol PATH] [--cuda] [--help]";
 
     private sealed record Arguments(string Output, string Cache, string ReaderDirectory, string Protocol, bool Cuda, bool Help);
 

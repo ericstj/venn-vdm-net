@@ -1,4 +1,4 @@
-"""Time the upstream Python operations that match benchmarks\\Venn.Net.Benchmarks.
+"""Time the upstream Python operations that match bench\\Venn.Net.Benchmarks.
 
 Usage: python bench.py <venn-checkout> [<venn-model-directory>] [<reader-model-directory>]
 

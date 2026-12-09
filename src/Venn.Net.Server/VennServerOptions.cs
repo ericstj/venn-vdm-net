@@ -97,14 +97,14 @@ public sealed class VennServerOptions
     public string BindUrl => new UriBuilder(Uri.UriSchemeHttp, Host, Port).Uri.GetLeftPart(UriPartial.Authority);
 
     /// <summary>Command-line help text.</summary>
-    public static string Usage => "Usage: Venn.Net.Server [serve] [--model-dir PATH] [--reader-dir PATH] [--site-dir PATH] [--no-preload] [--host LOOPBACK] [--port PORT] [--help] [--version]" +
+    public static string Usage => "Usage: venn [serve] [--model-dir PATH] [--reader-dir PATH] [--site-dir PATH] [--no-preload] [--host LOOPBACK] [--port PORT] [--help] [--version]" +
         Environment.NewLine + "       " + VennCliCommands.QuickstartUsage +
         Environment.NewLine + "       " + VennDemos.Usage +
         Environment.NewLine + "       " + VennRedTeam.Usage +
         Environment.NewLine + "       " + VennCliCommands.SweepUsage +
         Environment.NewLine + "       " + VennCliCommands.DownloadModelUsage +
         Environment.NewLine + "       " + VennReaderDownloader.Usage +
-        Environment.NewLine + "       Venn.Net.Server mcp [--endpoint HTTP_URL] [--help] [--version]" +
+        Environment.NewLine + "       venn mcp [--endpoint HTTP_URL] [--help] [--version]" +
         Environment.NewLine + "       " + VennSpaceBenchmark.Usage;
 
     private static bool IsLoopbackHost(string host)

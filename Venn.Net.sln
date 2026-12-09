@@ -1,4 +1,4 @@
-﻿
+
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
@@ -15,7 +15,7 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Venn.Net.EmbeddingGemma", "
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "benchmarks", "benchmarks", "{66320409-64EC-F7C5-3DEF-65E7510DAAD1}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Venn.Net.Benchmarks", "benchmarks\Venn.Net.Benchmarks\Venn.Net.Benchmarks.csproj", "{E1B8AD29-76ED-47DC-986F-DC47EE6A2468}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Venn.Net.Benchmarks", "bench\Venn.Net.Benchmarks\Venn.Net.Benchmarks.csproj", "{E1B8AD29-76ED-47DC-986F-DC47EE6A2468}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "examples", "examples", "{B36A84DF-456D-A817-6EDD-3EC3E7F6E11F}"
 EndProject

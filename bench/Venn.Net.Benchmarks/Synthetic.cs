@@ -1,6 +1,6 @@
 namespace VennNet.Benchmarks;
 
-/// <summary>Deterministic data shared with benchmarks\python\bench.py.</summary>
+/// <summary>Deterministic data shared with bench\python\bench.py.</summary>
 internal static class Synthetic
 {
     private const string Sentence = "the customer reported that the invoice total did not match the quoted price after the " +

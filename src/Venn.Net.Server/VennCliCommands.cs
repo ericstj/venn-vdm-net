@@ -66,7 +66,7 @@ internal static class VennCliCommands
         }, new JsonSerializerOptions { WriteIndented = true }));
     }
 
-    internal static string QuickstartUsage => "Venn.Net.Server quickstart [--help]";
+    internal static string QuickstartUsage => "venn quickstart [--help]";
 
     internal static async Task DownloadModelAsync(IReadOnlyList<string> args, HttpClient httpClient,
         TextWriter output, CancellationToken cancellationToken = default)
@@ -167,7 +167,7 @@ internal static class VennCliCommands
         return buffer.ToArray();
     }
 
-    internal static string DownloadModelUsage => "Venn.Net.Server download-model [--output PATH] [--help]";
+    internal static string DownloadModelUsage => "venn download-model [--output PATH] [--help]";
 
     internal static void Sweep(IReadOnlyList<string> args, TextWriter output)
     {
@@ -265,5 +265,5 @@ internal static class VennCliCommands
         for (int i = 0; i < vector.Length; i++) vector[i] = (float)(vector[i] / norm);
     }
 
-    internal const string SweepUsage = "Venn.Net.Server sweep [--rows 1..1000000] [--batch-size 1..65536] [--help]";
+    internal const string SweepUsage = "venn sweep [--rows 1..1000000] [--batch-size 1..65536] [--help]";
 }

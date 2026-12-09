@@ -19,7 +19,7 @@ internal static class VennReaderDownloader
         new("onnx/audio_encoder.onnx_data", 1_172_750_848, "6943b910d1d1e9b5dffd4ccad63f61aa308ad10b70ed128bb61886b119da1e3a")
     ];
 
-    internal static string Usage => "Venn.Net.Server download-embedder [--output PATH] [--help]";
+    internal static string Usage => "venn download-embedder [--output PATH] [--help]";
 
     internal static async Task DownloadAsync(IReadOnlyList<string> args, HttpClient httpClient,
         TextWriter output, CancellationToken cancellationToken = default)

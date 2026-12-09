@@ -35,9 +35,9 @@ Validation evidence:
 - [ ] Run the six live pgvector, Qdrant and Weaviate tests. Docker Desktop returned HTTP 500 at the
   checkpoint; deliberately defer Docker while running on battery.
 - [ ] Validate Azure AI Search against a configured live service.
-- [ ] Check GitHub CI on the initial publication, including Linux native adapter dependencies and packing.
+- [x] GitHub CI passed on the initial publication, including Linux native adapter dependencies and packing.
 
-See [Build and test](README.md#build-and-test) for the live adapter environment variables.
+See [Building & testing](README.md#building--testing) for the live adapter environment variables.
 Do not commit service credentials, model downloads or caches.
 
 ### Optional upstream parity and operational improvements
@@ -54,6 +54,6 @@ Managed training need not be bitwise identical to PyTorch, and Muon uses doubles
 
 ## Resuming
 
-Start with CI and the live adapter checks before expanding parity scope. Keep runtime operation
+Start with the live adapter checks before expanding parity scope. Keep runtime operation
 Python-free. Model weights, local datasets, validation outputs and virtual environments are ignored
 and are not included in the GitHub source repository.

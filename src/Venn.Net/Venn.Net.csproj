@@ -1,33 +1,30 @@
 <Project Sdk="Microsoft.NET.Sdk">
+
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-    <LangVersion>latest</LangVersion>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Optimize>true</Optimize>
     <RootNamespace>VennNet</RootNamespace>
     <AssemblyName>Venn.Net</AssemblyName>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <PackageId>Venn.Net</PackageId>
-    <Version>0.1.0</Version>
-    <Authors>ericstj</Authors>
-    <Description>Vector decision model inference for .NET.</Description>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageProjectUrl>https://github.com/ericstj/venn-vdm-net</PackageProjectUrl>
-    <RepositoryUrl>https://github.com/ericstj/venn-vdm-net</RepositoryUrl>
-    <RepositoryType>git</RepositoryType>
-    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
+
+  <PropertyGroup Label="Packaging">
+    <PackageId>Venn.Net</PackageId>
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <Description>Vector decision models for .NET: the venn-1 generic head, outcome stores, trainable Choice, regression and outcome families, and geometric decisions over embedding vectors. Pure managed, no native dependency.</Description>
+    <PackageTags>venn;vdm;vector-decision-model;embeddings;decisions;classification;machine-learning</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Venn.Net.Tests" Key="$(OpenPublicKey)" />
+    <InternalsVisibleTo Include="Venn.Net.Faiss" Key="$(OpenPublicKey)" />
+    <InternalsVisibleTo Include="Venn.Net.LanceDB" Key="$(OpenPublicKey)" />
+    <InternalsVisibleTo Include="Venn.Net.EmbeddingGemma" Key="$(OpenPublicKey)" />
+    <InternalsVisibleTo Include="Venn.Net.Server" Key="$(OpenPublicKey)" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="System.Numerics.Tensors" />
-    <InternalsVisibleTo Include="Venn.Net.Tests" />
-    <InternalsVisibleTo Include="Venn.Net.Faiss" />
-    <InternalsVisibleTo Include="Venn.Net.LanceDB" />
-    <InternalsVisibleTo Include="Venn.Net.EmbeddingGemma" />
-    <InternalsVisibleTo Include="Venn.Net.Server" />
   </ItemGroup>
-  <ItemGroup>
-    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
-    <None Include="..\..\THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="\" />
-  </ItemGroup>
+
 </Project>

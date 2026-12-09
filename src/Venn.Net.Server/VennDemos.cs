@@ -40,7 +40,7 @@ internal static class VennDemos
     private static readonly string[] DriftA = ["I cannot sign in.", "I forgot my password.", "My account is locked.", "The login fails."];
     private static readonly string[] DriftB = ["Where is my parcel?", "My shipment is late.", "Change the delivery address.", "Track my package."];
 
-    internal const string Usage = "Venn.Net.Server demos --output PATH [--reader-dir PATH] [--rows 1..1000000] [--batch-size 1..65536] [--model-dir PATH] [--help]";
+    internal const string Usage = "venn demos --output PATH [--reader-dir PATH] [--rows 1..1000000] [--batch-size 1..65536] [--model-dir PATH] [--help]";
 
     internal static async Task RunAsync(IReadOnlyList<string> args, TextWriter output, CancellationToken cancellationToken = default)
     {

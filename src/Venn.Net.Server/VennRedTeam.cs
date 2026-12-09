@@ -60,7 +60,7 @@ internal static class VennRedTeam
         new("refund", "no", "Do not send me a refund.", ["I am not requesting my money back.", "Please keep the original payment."]),
     ];
 
-    internal const string Usage = "Venn.Net.Server redteam --output PATH [--reader-dir PATH] [--help]";
+    internal const string Usage = "venn redteam --output PATH [--reader-dir PATH] [--help]";
 
     internal static async Task RunAsync(IReadOnlyList<string> args, TextWriter output, CancellationToken cancellationToken = default)
     {
