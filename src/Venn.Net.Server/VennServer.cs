@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.FileProviders;
 
 namespace VennNet.Server;
 
@@ -30,6 +31,11 @@ public static class VennServer
     /// <summary>Create an HTTP host with an optional directory of persisted families.</summary>
     public static WebApplication CreateApp(VennDecisionsApi api, string? urls, string[]? args, VennOutcomeApi? outcomeApi,
         Func<ReadOnlyMemory<byte>, int, int, int, ImageRepresentation, float[][]>? encodeImages, string? familyDirectory)
+        => CreateApp(api, urls, args, outcomeApi, encodeImages, familyDirectory, null);
+
+    internal static WebApplication CreateApp(VennDecisionsApi api, string? urls, string[]? args, VennOutcomeApi? outcomeApi,
+        Func<ReadOnlyMemory<byte>, int, int, int, ImageRepresentation, float[][]>? encodeImages, string? familyDirectory,
+        string? siteDirectory)
     {
         ArgumentNullException.ThrowIfNull(api);
         WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = args ?? [] });
@@ -66,6 +72,12 @@ public static class VennServer
             }
             await next(context);
         });
+        if (siteDirectory is not null)
+        {
+            var files = new PhysicalFileProvider(Path.GetFullPath(siteDirectory));
+            app.Lifetime.ApplicationStopped.Register(files.Dispose);
+            app.UseFileServer(new FileServerOptions { FileProvider = files, RequestPath = "/guide" });
+        }
         app.MapGet("/health", () => Results.Json(new
         {
             status = "ok",

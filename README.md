@@ -202,6 +202,8 @@ reference-interval checks. This is a consistency check, not a claim of model equ
 
 Open `http://127.0.0.1:8000/playground` on a running server to edit JSON requests and try text
 Choice, nearest reference, outlier, population-shift, and streamed IndexApply examples.
+Pass `serve --site-dir PATH` to serve a trusted, prebuilt documentation directory under `/guide/`.
+The directory should contain only files intended to be served.
 
 `VennClient` calls the Decisions API and the JSON form of the outcome batch API using
 an application-owned `HttpClient`. It returns parsed JSON and preserves HTTP status

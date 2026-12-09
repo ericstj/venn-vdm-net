@@ -10,11 +10,12 @@ public class VennServerOptionsTests
     {
         VennServerOptions options = VennServerOptions.Parse([
             "serve", "--model-dir", "C:\\models\\head", "--reader-dir", "C:\\models\\reader",
-            "--host", "localhost", "--port", "8080"]);
+            "--host", "localhost", "--port", "8080", "--site-dir", "site"]);
 
         Assert.Equal("C:\\models\\head", options.ModelDirectory);
         Assert.Equal("C:\\models\\reader", options.ReaderDirectory);
         Assert.Equal("http://localhost:8080", options.BindUrl);
+        Assert.Equal("site", options.SiteDirectory);
     }
 
     [Fact]

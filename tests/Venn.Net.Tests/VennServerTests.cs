@@ -14,6 +14,46 @@ namespace VennNetTests;
 public class VennServerTests
 {
     [Fact]
+    public async Task ServesBuiltGuideOnlyAtItsMountAndEnforcesHostChecks()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"venn-guide-{Guid.NewGuid():N}");
+        string page = Path.Combine(directory, "index.html");
+        string asset = Path.Combine(directory, "style.css");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            await File.WriteAllTextAsync(page, "<h1>Venn guide</h1>");
+            await File.WriteAllTextAsync(asset, "h1 { color: green; }");
+            VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));
+            var api = new VennDecisionsApi(model, (_, _) => throw new InvalidOperationException());
+            await using WebApplication app = VennServer.CreateApp(api, "http://127.0.0.1:0", null, null, null, null, directory);
+            await app.StartAsync();
+            try
+            {
+                string address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+                using var http = new HttpClient { BaseAddress = new Uri(address) };
+                Assert.Contains("Venn guide", await http.GetStringAsync("/guide"));
+                using HttpResponseMessage css = await http.GetAsync("/guide/style.css");
+                css.EnsureSuccessStatusCode();
+                Assert.Equal("text/css", css.Content.Headers.ContentType?.MediaType);
+                using HttpResponseMessage outside = await http.GetAsync("/style.css");
+                Assert.Equal(HttpStatusCode.NotFound, outside.StatusCode);
+                using var request = new HttpRequestMessage(HttpMethod.Get, "/guide/");
+                request.Headers.Host = "example.com";
+                using HttpResponseMessage rejected = await http.SendAsync(request);
+                Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+            }
+            finally { await app.StopAsync(); }
+        }
+        finally
+        {
+            File.Delete(page);
+            File.Delete(asset);
+            Directory.Delete(directory);
+        }
+    }
+
+    [Fact]
     public async Task ServesTheBundledPlaygroundFromTheLoopbackHost()
     {
         VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));

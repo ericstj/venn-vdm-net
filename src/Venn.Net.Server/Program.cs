@@ -207,6 +207,12 @@ if (options.Command == "mcp")
     return;
 }
 
+if (options.SiteDirectory is { } siteDirectory && !Directory.Exists(siteDirectory))
+{
+    Console.Error.WriteLine($"Documentation directory not found: {siteDirectory}");
+    Environment.ExitCode = 2;
+    return;
+}
 VennModel model = VennModel.Load(options.ModelDirectory);
 using EmbeddingGemmaReader reader = EmbeddingGemmaReader.Load(options.ReaderDirectory);
 using EmbeddingGemmaImageReader? imageReader = File.Exists(Path.Combine(options.ReaderDirectory, "onnx", "vision_encoder.onnx"))
@@ -224,5 +230,5 @@ Func<IReadOnlyList<ReadOnlyMemory<byte>>, CancellationToken, Task<float[][]>>? a
     (audios, cancellationToken) => Task.FromResult(audioReader.EncodeWavs(audios, cancellationToken));
 var decisionsApi = new VennDecisionsApi(textService, calibrations, imageEmbedder, audioEmbedder);
 Func<ReadOnlyMemory<byte>, int, int, int, ImageRepresentation, float[][]>? encodeImages = imageReader is null ? null : imageReader.EncodeFrames;
-WebApplication app = VennServer.CreateApp(decisionsApi, options.BindUrl, null, null, encodeImages);
+WebApplication app = VennServer.CreateApp(decisionsApi, options.BindUrl, null, null, encodeImages, null, options.SiteDirectory);
 await app.RunAsync();
