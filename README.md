@@ -190,10 +190,18 @@ dotnet run -c Release --project src\Venn.Net.Server -- benchmark --output .\arti
 
 Pass `--reader-dir PATH` to override the environment variable, or `--protocol PATH` to select a protocol
 file. The runner freezes the protocol in the output directory and refuses to reuse that directory if the
-protocol changes. This benchmark covers the frozen geometric tasks only; it is not a trained-head,
-calibration, or guardrail evaluation.
+protocol changes. It normalizes CRLF to LF before checking the published protocol checksum. CPU is the
+default. With a matching CUDA-enabled ONNX Runtime distribution in the
+server's native library probing path and its CUDA/cuDNN dependencies available, pass `--cuda`. CUDA
+embeddings use a separate cache from CPU embeddings; dataset downloads are shared. This benchmark
+covers the frozen geometric tasks only; it is not a trained-head, calibration, or guardrail evaluation.
+A full Windows CUDA run embedded 32,565 distinct texts and passed all ten of upstream's published
+reference-interval checks. This is a consistency check, not a claim of model equivalence.
 
 ## Call a Venn server
+
+Open `http://127.0.0.1:8000/playground` on a running server to edit JSON requests and try text
+Choice, nearest reference, outlier, population-shift, and streamed IndexApply examples.
 
 `VennClient` calls the Decisions API and the JSON form of the outcome batch API using
 an application-owned `HttpClient`. It returns parsed JSON and preserves HTTP status

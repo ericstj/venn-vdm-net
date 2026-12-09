@@ -164,6 +164,11 @@ if (args.Length > 0 && args[0] == "benchmark")
         Console.Error.WriteLine(error.Message);
         Environment.ExitCode = 1;
     }
+    catch (Microsoft.ML.OnnxRuntime.OnnxRuntimeException error)
+    {
+        Console.Error.WriteLine($"ONNX benchmark inference failed: {error.Message}");
+        Environment.ExitCode = 1;
+    }
     return;
 }
 

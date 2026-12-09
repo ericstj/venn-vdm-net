@@ -82,7 +82,19 @@ internal sealed class VennSpaceEmbeddingCache(string directory)
         try
         {
             await File.WriteAllBytesAsync(temporary, JsonSerializer.SerializeToUtf8Bytes(index), cancellationToken).ConfigureAwait(false);
-            File.Move(temporary, path, overwrite: true);
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    File.Move(temporary, path, overwrite: true);
+                    break;
+                }
+                catch (Exception error) when (OperatingSystem.IsWindows() && attempt < 3 &&
+                    (error.HResult & 0xffff) is 5 or 32 or 33)
+                {
+                    await Task.Delay(25 << attempt, cancellationToken).ConfigureAwait(false);
+                }
+            }
         }
         finally
         {

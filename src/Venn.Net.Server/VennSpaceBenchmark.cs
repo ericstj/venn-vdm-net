@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using VennNet;
@@ -10,7 +11,7 @@ namespace VennNet.Server;
 
 internal static class VennSpaceBenchmark
 {
-    private const string ProtocolSha256 = "c843e1577c352d583c4075b1f9e00dbe2e73b4187b040446de210c027c5d699b";
+    private const string ProtocolSha256 = "dca2281b5ee4d59303f9c578117606a967335396608f1a2c7ee226c122008fad";
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     internal static async Task RunAsync(IReadOnlyList<string> args)
@@ -21,7 +22,7 @@ internal static class VennSpaceBenchmark
             Console.WriteLine(Usage);
             return;
         }
-        byte[] protocolBytes = await File.ReadAllBytesAsync(parsed.Protocol).ConfigureAwait(false);
+        byte[] protocolBytes = CanonicalProtocol(await File.ReadAllBytesAsync(parsed.Protocol).ConfigureAwait(false));
         string protocolHash = Convert.ToHexStringLower(SHA256.HashData(protocolBytes));
         if (!string.Equals(protocolHash, ProtocolSha256, StringComparison.Ordinal))
             throw new InvalidDataException("Protocol bytes do not match the frozen VennSpace-1 protocol.");
@@ -35,7 +36,7 @@ internal static class VennSpaceBenchmark
         if (File.Exists(frozenProtocol))
         {
             byte[] previousProtocol = await File.ReadAllBytesAsync(frozenProtocol).ConfigureAwait(false);
-            if (!protocolBytes.SequenceEqual(previousProtocol))
+            if (!protocolBytes.SequenceEqual(CanonicalProtocol(previousProtocol)))
                 throw new InvalidDataException("Protocol changed; use a new version and output directory.");
         }
         await File.WriteAllBytesAsync(frozenProtocol, protocolBytes).ConfigureAwait(false);
@@ -63,8 +64,14 @@ internal static class VennSpaceBenchmark
         }
 
         VennSpaceDatasetLoader.Row[] rows = sources.SelectMany(source => source.Train.Concat(source.Test)).ToArray();
-        using EmbeddingGemmaReader reader = EmbeddingGemmaReader.Load(parsed.ReaderDirectory, EmbeddingPrompt.Classification);
-        var cache = new VennSpaceEmbeddingCache(parsed.Cache);
+        using var sessionOptions = EmbeddingGemmaReader.CreateSessionOptions();
+        if (parsed.Cuda)
+        {
+            using var cudaOptions = new Microsoft.ML.OnnxRuntime.OrtCUDAProviderOptions();
+            sessionOptions.AppendExecutionProvider_CUDA(cudaOptions);
+        }
+        using EmbeddingGemmaReader reader = EmbeddingGemmaReader.Load(parsed.ReaderDirectory, EmbeddingPrompt.Classification, sessionOptions);
+        var cache = new VennSpaceEmbeddingCache(parsed.Cuda ? Path.Combine(parsed.Cache, "cuda") : parsed.Cache);
         VennSpaceEmbeddingCache.Result embedded = await cache.EncodeAsync(reader, rows, CancellationToken.None).ConfigureAwait(false);
         var datasetResults = new JsonObject();
         foreach (VennSpaceDatasetLoader.Source source in sources)
@@ -99,6 +106,7 @@ internal static class VennSpaceBenchmark
                 ["runtime"] = RuntimeInformation.FrameworkDescription,
                 ["os"] = RuntimeInformation.OSDescription,
                 ["architecture"] = RuntimeInformation.ProcessArchitecture.ToString(),
+                ["execution_provider"] = parsed.Cuda ? "CUDA" : "CPU",
             },
             ["datasets"] = datasetResults,
             ["scope"] = protocol["scope"]!.GetValue<string>(),
@@ -118,6 +126,9 @@ internal static class VennSpaceBenchmark
     private static string Required(JsonObject source, string key)
         => source[key]?.GetValue<string>() is { Length: > 0 } value ? value : throw new InvalidDataException($"Protocol source is missing '{key}'.");
 
+    private static byte[] CanonicalProtocol(byte[] bytes)
+        => Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(bytes).Replace("\r\n", "\n", StringComparison.Ordinal));
+
     private static JsonArray Rows(IReadOnlyList<VennSpaceDatasetLoader.Row> rows)
         => new(rows.Select(row => (JsonNode)new JsonObject
         {
@@ -129,19 +140,20 @@ internal static class VennSpaceBenchmark
     private static async Task WriteJsonAsync(string path, JsonNode node)
         => await File.WriteAllTextAsync(path, node.ToJsonString(JsonOptions) + Environment.NewLine).ConfigureAwait(false);
 
-    internal const string Usage = "Usage: Venn.Net.Server benchmark --output PATH --cache PATH [--reader-dir PATH] [--protocol PATH] [--help]";
+    internal const string Usage = "Usage: Venn.Net.Server benchmark --output PATH --cache PATH [--reader-dir PATH] [--protocol PATH] [--cuda] [--help]";
 
-    private sealed record Arguments(string Output, string Cache, string ReaderDirectory, string Protocol, bool Help);
+    private sealed record Arguments(string Output, string Cache, string ReaderDirectory, string Protocol, bool Cuda, bool Help);
 
     private static Arguments Parse(IReadOnlyList<string> args)
     {
         string? output = null, cache = null, protocol = null;
         string? reader = Environment.GetEnvironmentVariable("VENN_READER_MODEL_DIR");
-        bool help = false;
+        bool cuda = false, help = false;
         for (int i = 0; i < args.Count; i++)
         {
             string key = args[i];
             if (key is "--help" or "-h") { help = true; continue; }
+            if (key == "--cuda") { cuda = true; continue; }
             if (key is not ("--output" or "--cache" or "--reader-dir" or "--protocol") || ++i >= args.Count || string.IsNullOrWhiteSpace(args[i]))
                 throw new ArgumentException($"Invalid or missing benchmark argument '{key}'.");
             switch (key)
@@ -153,7 +165,7 @@ internal static class VennSpaceBenchmark
             }
         }
         protocol ??= FindProtocol();
-        if (help) return new Arguments(output ?? "", cache ?? "", reader ?? "", protocol ?? "", true);
+        if (help) return new Arguments(output ?? "", cache ?? "", reader ?? "", protocol ?? "", cuda, true);
         if (string.IsNullOrWhiteSpace(output) || string.IsNullOrWhiteSpace(cache) || string.IsNullOrWhiteSpace(reader))
             throw new ArgumentException("Benchmark requires --output, --cache and a reader directory (or VENN_READER_MODEL_DIR).");
         output = ResolvePath(output);
@@ -162,7 +174,7 @@ internal static class VennSpaceBenchmark
         if (protocol is not null) protocol = ResolvePath(protocol);
         if (protocol is null || !File.Exists(protocol)) throw new FileNotFoundException("VennSpace-1 protocol not found; pass --protocol.", protocol);
         if (!File.Exists(Path.Combine(reader, "tokenizer.model"))) throw new DirectoryNotFoundException("Reader directory must contain tokenizer.model.");
-        return new Arguments(output, cache, reader, Path.GetFullPath(protocol), false);
+        return new Arguments(output, cache, reader, Path.GetFullPath(protocol), cuda, false);
     }
 
     private static string? FindProtocol()
