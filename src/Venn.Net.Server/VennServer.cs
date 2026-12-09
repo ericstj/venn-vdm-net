@@ -73,6 +73,13 @@ public static class VennServer
             reader_loaded = true,
             reader = "google/embeddinggemma-2",
         }));
+        app.MapGet("/playground", (HttpContext context) =>
+        {
+            context.Response.Headers["Referrer-Policy"] = "no-referrer";
+            context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            return Results.Stream(typeof(VennServer).Assembly.GetManifestResourceStream("Venn.Playground.html")!,
+                "text/html; charset=utf-8");
+        });
         app.MapPut("/families/{family}", async (HttpContext context, string family) =>
         {
             JsonObject? request = await ReadObject(context);

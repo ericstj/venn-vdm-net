@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Venn local playground</title>
+<style>
+  body { max-width: 55rem; margin: 2rem auto; padding: 0 1rem; font: 1rem system-ui; }
+  textarea { display: block; box-sizing: border-box; width: 100%; min-height: 16rem; margin: .5rem 0; }
+  pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+<h1>Venn local playground</h1>
+<p>Run a Decisions request against this server. The vector examples do not need a text reader.</p>
+<form id="playground">
+  <label for="example">Example</label>
+  <select id="example">
+    <option value="choice">Text choice</option>
+    <option value="nearest">Nearest labeled reference</option>
+    <option value="outlier">Find an outlier</option>
+    <option value="shift">Compare populations</option>
+    <option value="stream">Stream indexed decisions</option>
+  </select>
+  <label for="request">Request JSON</label>
+  <textarea id="request" spellcheck="false" required></textarea>
+  <label><input id="media" type="checkbox"> Enable experimental media</label>
+  <button id="run">Run</button>
+</form>
+<pre id="result" aria-live="polite"></pre>
+<script>
+  const form = document.querySelector('#playground');
+  const example = document.querySelector('#example');
+  const editor = document.querySelector('#request');
+  const result = document.querySelector('#result');
+  const run = document.querySelector('#run');
+  const vector = i => Array.from({ length: 768 }, (_, j) => Number(i === j));
+  const a = vector(0), b = vector(1);
+  const examples = {
+    choice: { state: 'I cannot sign in', questions: { route: {
+      type: 'choice', instructions: 'Choose the support team',
+      criteria: { account: 'Account access', billing: 'Payments and refunds' }
+    } } },
+    nearest: { state: { vector: a }, questions: { near: { type: 'nearest_reference', k: 1 } } },
+    outlier: { state: { vectors: [a, a, b] }, questions: { odd: { type: 'set_membership' } } },
+    shift: { state: { vectors: [a, a, a, a, a, a] }, questions: {
+      shift: { type: 'population_shift', batch_b: { vectors: [b, b, b, b, b, b] } }
+    } },
+    stream: { type: 'index_apply', instructions_vec: a, batch_size: 2,
+      options: [{ label: 'first', vector: a }, { label: 'second', vector: b }] }
+  };
+  function loadExample() { editor.value = JSON.stringify(examples[example.value]); }
+  example.addEventListener('change', loadExample);
+  loadExample();
+
+  async function post(path, request, media = false) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (media) headers['X-Venn-Experimental'] = 'media';
+    const response = await fetch(path, { method: 'POST', headers, body: JSON.stringify(request) });
+    if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
+    return response;
+  }
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    run.disabled = true;
+    result.textContent = 'Running...';
+    let index;
+    try {
+      const mode = example.value;
+      const request = JSON.parse(editor.value);
+      if (mode === 'nearest' || mode === 'stream') {
+        const registration = await post('/indexes', { vectors: [a, b, a], ids: [0, 1, 2],
+          outcomes: ['first', 'second', 'first'] });
+        index = (await registration.json()).index_ref;
+      }
+      if (mode === 'stream') {
+        const response = await post(`/index-apply/${encodeURIComponent(index)}`, request);
+        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+        result.textContent = '';
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          result.textContent += value;
+        }
+      } else {
+        if (mode === 'nearest') request.questions.near.store = index;
+        const response = await post('/api/alpha/decisions', { model: 'venn-1', ...request },
+          document.querySelector('#media').checked);
+        result.textContent = JSON.stringify(await response.json(), null, 2);
+      }
+    } catch (error) {
+      result.textContent = error.message;
+    } finally {
+      try {
+        if (index) await fetch(`/indexes/${encodeURIComponent(index)}`, { method: 'DELETE' });
+      } finally {
+        run.disabled = false;
+      }
+    }
+  });
+</script>

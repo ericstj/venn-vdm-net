@@ -15,5 +15,6 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\benchmarks\vennspace-v1.json" Link="benchmarks\vennspace-v1.json" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="Playground.html" LogicalName="Venn.Playground.html" />
   </ItemGroup>
 </Project>

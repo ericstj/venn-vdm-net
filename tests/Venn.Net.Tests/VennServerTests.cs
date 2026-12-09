@@ -14,6 +14,28 @@ namespace VennNetTests;
 public class VennServerTests
 {
     [Fact]
+    public async Task ServesTheBundledPlaygroundFromTheLoopbackHost()
+    {
+        VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));
+        var api = new VennDecisionsApi(model, (_, _) => throw new InvalidOperationException());
+        await using WebApplication app = VennServer.CreateApp(api, "http://127.0.0.1:0");
+        await app.StartAsync();
+        try
+        {
+            string address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+            using var http = new HttpClient { BaseAddress = new Uri(address) };
+            using HttpResponseMessage response = await http.GetAsync("/playground");
+            response.EnsureSuccessStatusCode();
+            Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
+            Assert.Equal("no-referrer", response.Headers.GetValues("Referrer-Policy").Single());
+            string page = await response.Content.ReadAsStringAsync();
+            Assert.Contains("/api/alpha/decisions", page);
+            Assert.Contains("/index-apply/", page);
+        }
+        finally { await app.StopAsync(); }
+    }
+
+    [Fact]
     public async Task RegistersLinearChoiceFamilyAndRebindsPrewarmedQuestion()
     {
         string directory = Path.Combine(Path.GetTempPath(), "venn-family-" + Guid.NewGuid().ToString("N"));
