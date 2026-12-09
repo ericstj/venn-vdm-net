@@ -111,6 +111,8 @@ and the option/abstention probabilities. The example uses no Python at runtime.
 The server project includes a CPU-only outcome-store quickstart and a synthetic centered-cosine sweep;
 neither loads models nor accesses the network. The authored retrieval, drift and sweep demos use the
 downloaded text reader and write `protocol.json` and `results.json` to the required output directory.
+Pass `--model-dir` to register the synthetic vectors in memory and consume the same trained-head
+IndexApply NDJSON as the server, without HTTP transport. Allow several GB of RAM at one million rows.
 The red-team command runs a fixed authored set of paraphrase, formatting and instruction-conflict checks:
 
 ```powershell

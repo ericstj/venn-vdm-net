@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using VennNet;
@@ -39,7 +40,7 @@ internal static class VennDemos
     private static readonly string[] DriftA = ["I cannot sign in.", "I forgot my password.", "My account is locked.", "The login fails."];
     private static readonly string[] DriftB = ["Where is my parcel?", "My shipment is late.", "Change the delivery address.", "Track my package."];
 
-    internal const string Usage = "Venn.Net.Server demos --output PATH [--reader-dir PATH] [--rows 1..1000000] [--model-dir PATH] [--help]";
+    internal const string Usage = "Venn.Net.Server demos --output PATH [--reader-dir PATH] [--rows 1..1000000] [--batch-size 1..65536] [--model-dir PATH] [--help]";
 
     internal static async Task RunAsync(IReadOnlyList<string> args, TextWriter output, CancellationToken cancellationToken = default)
     {
@@ -158,14 +159,12 @@ internal static class VennDemos
         };
     }
 
-    private static async Task<JsonObject> MillionSweepAsync(int rows, int batchSize, VennModel? model,
+    internal static async Task<JsonObject> MillionSweepAsync(int rows, int batchSize, VennModel? model,
         CancellationToken cancellationToken)
     {
         var random = new Random(Seed);
         float[][] options = Enumerable.Range(0, 4).Select(_ => UnitNormal(Dimensions, random)).ToArray();
         float[][] centeredOptions = Center(options);
-        PreparedQuestion? prepared = model?.Prepare(options[0], Enumerable.Range(0, options.Length)
-            .Select(index => new VennOption(index.ToString(CultureInfo.InvariantCulture), options[index])).ToArray());
 
         string directory = Path.Combine(Path.GetTempPath(), "venn-sweep-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
@@ -201,40 +200,65 @@ internal static class VennDemos
             using IncrementalHash digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             long serializedBytes = 0;
             int consumed = 0;
-            var scoringTimer = Stopwatch.StartNew();
+            var scoringTimer = new Stopwatch();
+            double registrationSeconds = 0;
             await using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
                 1024 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
-                while (consumed < rows)
+                if (model is not null)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    int count = Math.Min(batchSize, rows - consumed);
-                    byte[] data = new byte[count * vectorBytes];
-                    await file.ReadExactlyAsync(data, cancellationToken).ConfigureAwait(false);
-                    var states = new float[count][];
-                    for (int row = 0; row < count; row++)
+                    var index = new VennIndexService(new VennDecisionsApi(model,
+                        (_, _) => throw new InvalidOperationException("The sweep uses only vectors.")));
+                    var registrationTimer = Stopwatch.StartNew();
+                    var vectors = new float[rows][];
+                    for (int offset = 0; offset < rows; offset += batchSize)
                     {
-                        var vector = new float[Dimensions];
-                        for (int dimension = 0; dimension < Dimensions; dimension++)
-                        {
-                            short half = BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan((row * Dimensions + dimension) * 2));
-                            vector[dimension] = (float)BitConverter.Int16BitsToHalf(half);
-                        }
-                        Normalize(vector);
-                        states[row] = vector;
+                        int count = Math.Min(batchSize, rows - offset);
+                        float[][] states = await ReadBatchAsync(file, buffer, count, cancellationToken).ConfigureAwait(false);
+                        states.CopyTo(vectors, offset);
                     }
+                    string handle = index.RegisterSequentialIndex(vectors);
+                    registrationSeconds = registrationTimer.Elapsed.TotalSeconds;
 
-                    string[] choices = prepared is null
-                        ? states.Select(state => ArgMax(centeredOptions, state).ToString(CultureInfo.InvariantCulture)).ToArray()
-                        : prepared.Choice(states).Select(decision => decision.Answer).ToArray();
-                    JsonObject line = model is null
-                        ? new JsonObject { ["offset"] = consumed, ["choices"] = Strings(choices) }
-                        : new JsonObject { ["rows"] = new JsonArray(choices.Select(choice => (JsonNode)new JsonObject { ["answer"] = choice }).ToArray()) };
-                    byte[] encoded = JsonSerializer.SerializeToUtf8Bytes(line);
-                    digest.AppendData(encoded);
-                    serializedBytes += encoded.Length;
-                    foreach (string choice in choices) counts[choice] = counts.GetValueOrDefault(choice) + 1;
-                    consumed += count;
+                    scoringTimer.Start();
+                    VennIndexService.StreamRequest stream = await index.PrepareStreamAsync(handle, new JsonObject
+                    {
+                        ["type"] = "index_apply",
+                        ["instructions_vec"] = JsonSerializer.SerializeToNode(options[0]),
+                        ["options"] = new JsonArray(options.Select((vector, i) => (JsonNode)new JsonObject
+                        {
+                            ["label"] = i.ToString(CultureInfo.InvariantCulture),
+                            ["vector"] = JsonSerializer.SerializeToNode(vector),
+                        }).ToArray()),
+                        ["batch_size"] = batchSize,
+                    }, cancellationToken).ConfigureAwait(false);
+                    while (consumed < stream.Count)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        byte[] encoded = Encoding.UTF8.GetBytes(stream.EncodeBatch(consumed, Math.Min(stream.BatchSize, stream.Count - consumed)));
+                        using JsonDocument line = JsonDocument.Parse(encoded);
+                        foreach (JsonElement row in line.RootElement.GetProperty("rows").EnumerateArray())
+                        {
+                            if (row.GetProperty("id").GetInt32() != consumed)
+                                throw new InvalidDataException("Sweep returned rows out of order.");
+                            Count(row.GetProperty("answer").GetString()!);
+                            consumed++;
+                        }
+                        Consume(encoded);
+                    }
+                }
+                else
+                {
+                    scoringTimer.Start();
+                    while (consumed < rows)
+                    {
+                        int count = Math.Min(batchSize, rows - consumed);
+                        float[][] states = await ReadBatchAsync(file, buffer, count, cancellationToken).ConfigureAwait(false);
+                        int[] choices = states.Select(state => ArgMax(centeredOptions, state)).ToArray();
+                        Consume(JsonSerializer.SerializeToUtf8Bytes(new JsonObject { ["offset"] = consumed, ["choices"] = Integers(choices) }));
+                        foreach (int choice in choices) Count(choice.ToString(CultureInfo.InvariantCulture));
+                        consumed += count;
+                    }
                 }
             }
             scoringTimer.Stop();
@@ -242,7 +266,7 @@ internal static class VennDemos
 
             string scope = model is null
                 ? "Headless CPU conditional centered-cosine sweep, not trained-head abstention or HTTP IndexApply."
-                : "CPU PreparedQuestion universal-head Choice sweep over every generated vector; not an HTTP IndexApply stream.";
+                : "In-process CPU index registration and trained-head IndexApply NDJSON, fully consumed; no HTTP transport.";
             return new JsonObject
             {
                 ["rows"] = rows,
@@ -250,21 +274,48 @@ internal static class VennDemos
                 ["data"] = "Seeded synthetic normalized Gaussian vectors, not Gemma text embeddings",
                 ["scope"] = scope,
                 ["generation_seconds"] = generationTimer.Elapsed.TotalSeconds,
-                ["index_registration_seconds"] = 0,
+                ["index_registration_seconds"] = registrationSeconds,
                 ["scoring_serialization_consumption_seconds"] = scoringTimer.Elapsed.TotalSeconds,
                 ["rows_per_second"] = rows / scoringTimer.Elapsed.TotalSeconds,
-                ["end_to_end_seconds"] = generationTimer.Elapsed.TotalSeconds + scoringTimer.Elapsed.TotalSeconds,
+                ["end_to_end_seconds"] = generationTimer.Elapsed.TotalSeconds + registrationSeconds + scoringTimer.Elapsed.TotalSeconds,
                 ["counts"] = ObjectCounts(counts),
                 ["serialized_bytes"] = serializedBytes,
                 ["consumed_sha256"] = Convert.ToHexStringLower(digest.GetHashAndReset()),
                 ["timing_excludes"] = "Model loading and final report writing; generation and scoring reported separately.",
                 ["device"] = "CPU; no GPU kernel or semantic accuracy claim",
             };
+
+            void Count(string choice) => counts[choice] = counts.GetValueOrDefault(choice) + 1;
+
+            void Consume(byte[] encoded)
+            {
+                digest.AppendData(encoded);
+                serializedBytes += encoded.Length;
+            }
         }
+
         finally
         {
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         }
+    }
+
+    private static async Task<float[][]> ReadBatchAsync(FileStream file, byte[] buffer, int count, CancellationToken cancellationToken)
+    {
+        await file.ReadExactlyAsync(buffer.AsMemory(0, count * Dimensions * sizeof(ushort)), cancellationToken).ConfigureAwait(false);
+        var states = new float[count][];
+        for (int row = 0; row < count; row++)
+        {
+            var vector = new float[Dimensions];
+            for (int dimension = 0; dimension < Dimensions; dimension++)
+            {
+                ushort half = BinaryPrimitives.ReadUInt16LittleEndian(buffer.AsSpan((row * Dimensions + dimension) * sizeof(ushort)));
+                vector[dimension] = (float)BitConverter.UInt16BitsToHalf(half);
+            }
+            Normalize(vector);
+            states[row] = vector;
+        }
+        return states;
     }
 
     private static float[][] Center(float[][] vectors)

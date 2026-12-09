@@ -38,19 +38,33 @@ internal sealed class VennIndexService(VennDecisionsApi api, VennFamilyService? 
             parsedVectors[i] = Vector(vectors[i]);
             Normalize(parsedVectors[i]);
         }
+        JsonNode?[]? parsedOutcomes = (request["outcomes"] as JsonArray)?.Select(outcome => outcome?.DeepClone()).ToArray();
+        return Register(new Index(parsedIds, parsedVectors, parsedOutcomes), ids.ToJsonString(),
+            request["outcomes"]?.ToJsonString() ?? "null");
+    }
+
+    internal string RegisterSequentialIndex(float[][] vectors)
+    {
+        if (vectors.Length is < 1 or > 1_000_000) throw Error("invalid_index", "Provide 1..1000000 vectors");
+        var ids = new JsonNode[vectors.Length];
+        for (int i = 0; i < vectors.Length; i++) ids[i] = JsonValue.Create(i)!;
+        return Register(new Index(ids, vectors, null), JsonSerializer.Serialize(Enumerable.Range(0, vectors.Length)), "null");
+    }
+
+    private string Register(Index index, string ids, string outcomes)
+    {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var bytes = new byte[VennModel.Dimensions * sizeof(float)];
-        foreach (float[] vector in parsedVectors)
+        foreach (float[] vector in index.Vectors)
         {
             for (int i = 0; i < vector.Length; i++)
                 BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(i * sizeof(float)), BitConverter.SingleToInt32Bits(vector[i]));
             hash.AppendData(bytes);
         }
-        hash.AppendData(Encoding.UTF8.GetBytes(ids.ToJsonString()));
-        hash.AppendData(Encoding.UTF8.GetBytes(request["outcomes"]?.ToJsonString() ?? "null"));
+        hash.AppendData(Encoding.UTF8.GetBytes(ids));
+        hash.AppendData(Encoding.UTF8.GetBytes(outcomes));
         string handle = Convert.ToHexStringLower(hash.GetHashAndReset());
-        JsonNode?[]? parsedOutcomes = (request["outcomes"] as JsonArray)?.Select(outcome => outcome?.DeepClone()).ToArray();
-        _indexes[handle] = new Index(parsedIds, parsedVectors, parsedOutcomes);
+        _indexes[handle] = index;
         return handle;
     }
 
@@ -289,5 +303,29 @@ internal sealed class VennIndexService(VennDecisionsApi api, VennFamilyService? 
     private sealed record Question(PreparedQuestion Prepared, string? Family, JsonObject Definition, float[] Instructions, VennOption[] Options);
     internal sealed record StreamRequest(JsonNode[] Ids, float[][] Vectors, PreparedQuestion? Question, RegressionFamily? Regression,
         Func<float[][], double?, DecisionResult[]>? Choice,
-        int Count, int BatchSize, double? Threshold, double? Temperature);
+        int Count, int BatchSize, double? Threshold, double? Temperature)
+    {
+        internal string EncodeBatch(int offset, int count)
+        {
+            float[][] vectors = Vectors.AsSpan(offset, count).ToArray();
+            var rows = new JsonArray();
+            if (Regression is { } regression)
+            {
+                RegressionAnswer[] predictions = regression.Predict(vectors);
+                for (int i = 0; i < count; i++)
+                {
+                    JsonObject row = VennDecisionsApi.RegressionRow(predictions[i]);
+                    row["id"] = Ids[offset + i].DeepClone();
+                    rows.Add(row);
+                }
+            }
+            else
+            {
+                DecisionResult[] decisions = Choice is { } choice ? choice(vectors, Threshold) :
+                    Question!.Choice(vectors, Threshold, Temperature);
+                for (int i = 0; i < count; i++) rows.Add(Row(decisions[i], Ids[offset + i]));
+            }
+            return new JsonObject { ["offset"] = offset, ["rows"] = rows }.ToJsonString() + "\n";
+        }
+    }
 }
