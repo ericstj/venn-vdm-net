@@ -35,7 +35,7 @@ public static class VennServer
 
     internal static WebApplication CreateApp(VennDecisionsApi api, string? urls, string[]? args, VennOutcomeApi? outcomeApi,
         Func<ReadOnlyMemory<byte>, int, int, int, ImageRepresentation, float[][]>? encodeImages, string? familyDirectory,
-        string? siteDirectory)
+        string? siteDirectory, Func<string>? readerState = null)
     {
         ArgumentNullException.ThrowIfNull(api);
         WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = args ?? [] });
@@ -78,13 +78,17 @@ public static class VennServer
             app.Lifetime.ApplicationStopped.Register(files.Dispose);
             app.UseFileServer(new FileServerOptions { FileProvider = files, RequestPath = "/guide" });
         }
-        app.MapGet("/health", () => Results.Json(new
+        app.MapGet("/health", () =>
         {
-            status = "ok",
-            revision = VectorTag.Venn1Revision,
-            reader_loaded = true,
-            reader = "google/embeddinggemma-2",
-        }));
+            string? state = readerState?.Invoke();
+            return Results.Json(new
+            {
+                status = "ok",
+                revision = VectorTag.Venn1Revision,
+                reader_loaded = state is null or "ready",
+                reader = state ?? "google/embeddinggemma-2",
+            });
+        });
         app.MapGet("/playground", (HttpContext context) =>
         {
             context.Response.Headers["Referrer-Policy"] = "no-referrer";
@@ -222,7 +226,8 @@ public static class VennServer
         {
             if (string.Equals(context.Request.ContentType?.Split(';')[0].Trim(), "application/octet-stream", StringComparison.OrdinalIgnoreCase))
             {
-                await DecideImageBatch(context, outcomeApi, encodeImages);
+                try { await DecideImageBatch(context, outcomeApi, encodeImages); }
+                catch (VennDecisionApiException error) { await WriteError(context, error.Code, error.Message, error.Status); }
                 return;
             }
             if (!string.Equals(context.Request.ContentType?.Split(';')[0].Trim(), "application/json", StringComparison.OrdinalIgnoreCase))

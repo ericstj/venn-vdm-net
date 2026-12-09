@@ -7,7 +7,7 @@ namespace VennNet.Server;
 public sealed class VennServerOptions
 {
     private VennServerOptions(string command, string modelDirectory, string readerDirectory,
-        string host, int port, string endpoint, bool help, bool version, string? siteDirectory)
+        string host, int port, string endpoint, bool help, bool version, string? siteDirectory, bool noPreload)
     {
         Command = command;
         ModelDirectory = modelDirectory;
@@ -18,6 +18,7 @@ public sealed class VennServerOptions
         Help = help;
         Version = version;
         SiteDirectory = siteDirectory;
+        NoPreload = noPreload;
     }
 
     /// <summary>Selected command.</summary>
@@ -38,6 +39,8 @@ public sealed class VennServerOptions
     public bool Version { get; }
     /// <summary>Optional built documentation directory to serve under /guide.</summary>
     public string? SiteDirectory { get; }
+    /// <summary>Whether to defer loading the reader until it is needed.</summary>
+    public bool NoPreload { get; }
 
     /// <summary>Parse the serve command and its options.</summary>
     public static VennServerOptions Parse(IReadOnlyList<string> args)
@@ -51,7 +54,7 @@ public sealed class VennServerOptions
         int port = 8000;
         string endpoint = "http://127.0.0.1:8000";
         string? siteDirectory = null;
-        bool help = false, version = false;
+        bool help = false, version = false, noPreload = false;
         string command = args.Count > 0 && args[0] is "serve" or "mcp" ? args[0] : "serve";
         int index = command != "serve" || args.Count > 0 && args[0] == "serve" ? 1 : 0;
         while (index < args.Count)
@@ -59,6 +62,7 @@ public sealed class VennServerOptions
             string option = args[index++];
             if (option is "--help" or "-h") help = true;
             else if (option == "--version") version = true;
+            else if (option == "--no-preload" && command == "serve") noPreload = true;
             else if (option is "--model-dir" or "--reader-dir" or "--site-dir" or "--host" or "--port" or "--endpoint")
             {
                 if ((command == "mcp" && option != "--endpoint") || (command == "serve" && option == "--endpoint"))
@@ -86,14 +90,14 @@ public sealed class VennServerOptions
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
             uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0))
             throw new ArgumentException("--endpoint must be an HTTP(S) URL without query or fragment.");
-        return new VennServerOptions(command, modelDirectory, readerDirectory, host, port, endpoint, help, version, siteDirectory);
+        return new VennServerOptions(command, modelDirectory, readerDirectory, host, port, endpoint, help, version, siteDirectory, noPreload);
     }
 
     /// <summary>The absolute HTTP URL used for binding the server.</summary>
     public string BindUrl => new UriBuilder(Uri.UriSchemeHttp, Host, Port).Uri.GetLeftPart(UriPartial.Authority);
 
     /// <summary>Command-line help text.</summary>
-    public static string Usage => "Usage: Venn.Net.Server [serve] [--model-dir PATH] [--reader-dir PATH] [--site-dir PATH] [--host LOOPBACK] [--port PORT] [--help] [--version]" +
+    public static string Usage => "Usage: Venn.Net.Server [serve] [--model-dir PATH] [--reader-dir PATH] [--site-dir PATH] [--no-preload] [--host LOOPBACK] [--port PORT] [--help] [--version]" +
         Environment.NewLine + "       " + VennCliCommands.QuickstartUsage +
         Environment.NewLine + "       " + VennDemos.Usage +
         Environment.NewLine + "       " + VennRedTeam.Usage +

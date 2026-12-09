@@ -146,6 +146,10 @@ dotnet run -c Release --project src\Venn.Net.Server
 # Use --model-dir and --reader-dir instead of the environment variables when preferred.
 ```
 
+The text reader loads in the background by default. Use `serve --no-preload` to load it only on
+the first request that needs it; vector-only requests work without reader assets. `/health` reports
+the text reader state. Image and audio encoders load on first use when their ONNX files are installed.
+
 The host provides health, Decisions, outcome batches, index and prewarmed-question endpoints, and
 `PUT`/`DELETE` routes for calibrations and trained families. The standalone host stores calibrations in
 `calibrations.json` under `VENN_NET_HOME`, or the user's local application data `Venn.Net`

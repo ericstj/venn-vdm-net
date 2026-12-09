@@ -214,21 +214,19 @@ if (options.SiteDirectory is { } siteDirectory && !Directory.Exists(siteDirector
     return;
 }
 VennModel model = VennModel.Load(options.ModelDirectory);
-using EmbeddingGemmaReader reader = EmbeddingGemmaReader.Load(options.ReaderDirectory);
-using EmbeddingGemmaImageReader? imageReader = File.Exists(Path.Combine(options.ReaderDirectory, "onnx", "vision_encoder.onnx"))
-    ? EmbeddingGemmaImageReader.Load(options.ReaderDirectory, reader.Session) : null;
-using EmbeddingGemmaAudioReader? audioReader = File.Exists(Path.Combine(options.ReaderDirectory, "onnx", "audio_encoder.onnx"))
-    ? EmbeddingGemmaAudioReader.Load(options.ReaderDirectory, reader.Session) : null;
-var textService = new VennTextService(model, reader);
+using var readers = new VennServerReaders(options.ReaderDirectory);
 string stateDirectory = Environment.GetEnvironmentVariable("VENN_NET_HOME") ??
     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Venn.Net");
 var calibrations = new CalibrationRegistry(Path.Combine(stateDirectory, "calibrations.json"));
-Func<IReadOnlyList<ReadOnlyMemory<byte>>, CancellationToken, Task<float[][]>>? imageEmbedder = imageReader is null ? null :
-    (images, cancellationToken) =>
-        Task.FromResult(imageReader.EncodeImages(images, ImageRepresentation.Image70, cancellationToken));
-Func<IReadOnlyList<ReadOnlyMemory<byte>>, CancellationToken, Task<float[][]>>? audioEmbedder = audioReader is null ? null :
-    (audios, cancellationToken) => Task.FromResult(audioReader.EncodeWavs(audios, cancellationToken));
-var decisionsApi = new VennDecisionsApi(textService, calibrations, imageEmbedder, audioEmbedder);
-Func<ReadOnlyMemory<byte>, int, int, int, ImageRepresentation, float[][]>? encodeImages = imageReader is null ? null : imageReader.EncodeFrames;
-WebApplication app = VennServer.CreateApp(decisionsApi, options.BindUrl, null, null, encodeImages, null, options.SiteDirectory);
-await app.RunAsync();
+var decisionsApi = new VennDecisionsApi(model,
+    (texts, token) => Task.FromResult(readers.EncodeText(texts, EmbeddingPrompt.Classification, token)),
+    (texts, prompt, token) => Task.FromResult(readers.EncodeText(texts, prompt, token)), calibrations,
+    readers.HasImage ? (images, token) => Task.FromResult(readers.EncodeImages(images, token)) : null,
+    readers.HasAudio ? (audio, token) => Task.FromResult(readers.EncodeAudio(audio, token)) : null);
+WebApplication app = VennServer.CreateApp(decisionsApi, options.BindUrl, null, null,
+    readers.HasImage ? readers.EncodeFrames : null, null, options.SiteDirectory, () => readers.State);
+Task? preload = null;
+if (!options.NoPreload)
+    app.Lifetime.ApplicationStarted.Register(() => preload = Task.Run(() => readers.Preload(app.Logger)));
+try { await app.RunAsync(); }
+finally { if (preload is not null) await preload; }

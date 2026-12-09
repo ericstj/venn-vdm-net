@@ -14,6 +14,39 @@ namespace VennNetTests;
 public class VennServerTests
 {
     [Fact]
+    public async Task DeferredMissingReaderDoesNotBlockVectorRequests()
+    {
+        using var readers = new VennServerReaders(Path.Combine(Path.GetTempPath(), $"venn-missing-{Guid.NewGuid():N}"));
+        VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));
+        var api = new VennDecisionsApi(model,
+            (texts, token) => Task.FromResult(readers.EncodeText(texts, EmbeddingPrompt.Classification, token)));
+        await using WebApplication app = VennServer.CreateApp(api, "http://127.0.0.1:0", null, null, null, null, null, () => readers.State);
+        await app.StartAsync();
+        try
+        {
+            string address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+            using var http = new HttpClient { BaseAddress = new Uri(address) };
+            JsonObject idle = (await http.GetFromJsonAsync<JsonObject>("/health"))!;
+            Assert.Equal("idle", idle["reader"]!.GetValue<string>());
+            using HttpResponseMessage vector = await http.PostAsJsonAsync("/indexes", new { vectors = new[] { VectorFor("first") }, ids = new[] { "first" } });
+            vector.EnsureSuccessStatusCode();
+            Assert.Equal("idle", readers.State);
+            using HttpResponseMessage text = await http.PostAsJsonAsync("/questions/routing", new
+            {
+                type = "index_apply",
+                instructions = "a text instruction",
+                options = new[] { new { label = "first", vector = VectorFor("first") } },
+            });
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, text.StatusCode);
+            Assert.Contains("reader_missing", await text.Content.ReadAsStringAsync());
+            JsonObject absent = (await http.GetFromJsonAsync<JsonObject>("/health"))!;
+            Assert.Equal("absent", absent["reader"]!.GetValue<string>());
+            Assert.False(absent["reader_loaded"]!.GetValue<bool>());
+        }
+        finally { await app.StopAsync(); }
+    }
+
+    [Fact]
     public async Task ServesBuiltGuideOnlyAtItsMountAndEnforcesHostChecks()
     {
         string directory = Path.Combine(Path.GetTempPath(), $"venn-guide-{Guid.NewGuid():N}");
