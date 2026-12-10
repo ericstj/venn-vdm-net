@@ -56,7 +56,7 @@ public sealed class EmbeddingGemmaAudioReader : IDisposable
     }
 
     /// <summary>Return the upstream vector tag for 40 ms audio-token embeddings.</summary>
-    public static VectorTag Tag() => new("venn-1", VectorTag.Venn1Revision, "audio-40ms", 768, "audio");
+    public static VectorTag Tag() => new("venn-1", VectorTag.Venn1Revision, "audio-default", 768, "audio");
 
     /// <summary>Decode and embed one mono 16 kHz WAV payload.</summary>
     public float[] EncodeWav(ReadOnlyMemory<byte> wav, CancellationToken cancellationToken = default)

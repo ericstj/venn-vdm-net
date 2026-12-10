@@ -55,7 +55,7 @@ public class VennMediaDecisionsTests
             JsonObject single = await client.DecideAsync(new JsonObject { ["image"] = payload }, questions,
                 experimentalMedia: true, returnVector: true);
             Assert.True(single["venn"]!["experimental_media"]!.GetValue<bool>());
-            Assert.Equal("image-70", single["venn"]!["vector_tag"]!["representation"]!.GetValue<string>());
+            Assert.Equal("image-default", single["venn"]!["vector_tag"]!["representation"]!.GetValue<string>());
             Assert.Equal(768, single["venn"]!["vector"]!.AsArray().Count);
             Assert.Equal([1], imageBatches);
 
@@ -110,7 +110,7 @@ public class VennMediaDecisionsTests
             JsonObject single = await client.DecideAsync(new JsonObject { ["audio"] = payload }, questions,
                 experimentalMedia: true, returnVector: true);
             Assert.True(single["venn"]!["experimental_media"]!.GetValue<bool>());
-            Assert.Equal("audio-40ms", single["venn"]!["vector_tag"]!["representation"]!.GetValue<string>());
+            Assert.Equal("audio-default", single["venn"]!["vector_tag"]!["representation"]!.GetValue<string>());
             Assert.Equal(768, single["venn"]!["vector"]!.AsArray().Count);
             Assert.Equal([1], audioBatches);
 

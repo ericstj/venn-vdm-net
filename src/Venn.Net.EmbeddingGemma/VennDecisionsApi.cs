@@ -150,7 +150,7 @@ public sealed class VennDecisionsApi
                 outcomeState = new JsonObject
                 {
                     ["vector"] = FloatArray(mediaVector),
-                    ["tag"] = isImage ? EmbeddingGemmaImageReader.Tag(ImageRepresentation.Image70).ToJsonObject() :
+                    ["tag"] = isImage ? EmbeddingGemmaImageReader.DefaultTag.ToJsonObject() :
                         EmbeddingGemmaAudioReader.Tag().ToJsonObject(),
                 };
             }
@@ -361,7 +361,7 @@ public sealed class VennDecisionsApi
 
         JsonNode? returnedVector = !returnVector ? null : stateVectors is null ? FloatArray(stateVector!) :
             new JsonArray(stateVectors.Select(vector => (JsonNode?)FloatArray(vector)).ToArray());
-        JsonObject vectorTag = imageState is not null ? EmbeddingGemmaImageReader.Tag(ImageRepresentation.Image70).ToJsonObject() :
+        JsonObject vectorTag = imageState is not null ? EmbeddingGemmaImageReader.DefaultTag.ToJsonObject() :
             audioState is not null ? EmbeddingGemmaAudioReader.Tag().ToJsonObject() : VectorTag.Text.ToJsonObject();
         return Response(answers, returnedVector, vectorTag, imageState is not null || audioState is not null);
     }

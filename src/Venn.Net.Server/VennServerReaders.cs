@@ -28,7 +28,7 @@ internal sealed class VennServerReaders : IDisposable
     internal float[][] EncodeImages(IReadOnlyList<ReadOnlyMemory<byte>> images, CancellationToken cancellationToken)
     {
         GetText();
-        return _image!.Value.EncodeImages(images, ImageRepresentation.Image70, cancellationToken);
+        return _image!.Value.EncodeImages(images, ImageRepresentation.Image280, cancellationToken);
     }
 
     internal float[][] EncodeFrames(ReadOnlyMemory<byte> rgb, int count, int height, int width, ImageRepresentation representation)
