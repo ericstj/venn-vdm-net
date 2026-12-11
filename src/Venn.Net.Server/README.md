@@ -53,8 +53,9 @@ venn serve --port 8000
 - The text reader loads in the background; `--no-preload` defers it to the first request that
   needs it. Image and audio encoders load on first use with `X-Venn-Experimental: media`.
 - Binds to loopback only and rejects cross-origin requests. This is not an authorization boundary.
-- Calibrations persist to `calibrations.json` under `VENN_NET_HOME` (default: local application
-  data `Venn.Net`). Indexes, prewarmed questions and the embedding cache are in-memory.
+- Calibrations persist to `calibrations.json` and embeddings to `cache.sqlite` under `VENN_NET_HOME`
+  (default: local application data `Venn.Net`). Indexes and prewarmed questions are in-memory.
+  The cache uses the platform SQLite library (`winsqlite3` on Windows, `libsqlite3` on Linux/macOS).
 - Requests are limited to 8 MB of JSON, 6 MB of decoded WAV and 64 MB of raw RGB.
 
 ## Embedding the server

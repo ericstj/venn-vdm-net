@@ -214,17 +214,17 @@ if (options.SiteDirectory is { } siteDirectory && !Directory.Exists(siteDirector
     return;
 }
 VennModel model = VennModel.Load(options.ModelDirectory);
-using var readers = new VennServerReaders(options.ReaderDirectory);
 string stateDirectory = Environment.GetEnvironmentVariable("VENN_NET_HOME") ??
     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Venn.Net");
+using var readers = new VennServerReaders(options.ReaderDirectory, Path.Combine(stateDirectory, "cache.sqlite"));
 var calibrations = new CalibrationRegistry(Path.Combine(stateDirectory, "calibrations.json"));
 var decisionsApi = new VennDecisionsApi(model,
     (texts, token) => Task.FromResult(readers.EncodeText(texts, EmbeddingPrompt.Classification, token)),
     (texts, prompt, token) => Task.FromResult(readers.EncodeText(texts, prompt, token)), calibrations,
-    readers.HasImage ? (images, token) => Task.FromResult(readers.EncodeImages(images, token)) : null,
-    readers.HasAudio ? (audio, token) => Task.FromResult(readers.EncodeAudio(audio, token)) : null);
+    (images, token) => Task.FromResult(readers.EncodeImages(images, token)),
+    (audio, token) => Task.FromResult(readers.EncodeAudio(audio, token)));
 WebApplication app = VennServer.CreateApp(decisionsApi, options.BindUrl, null, null,
-    readers.HasImage ? readers.EncodeFrames : null, null, options.SiteDirectory, () => readers.State);
+    readers.EncodeFrames, null, options.SiteDirectory, () => readers.State);
 Task? preload = null;
 if (!options.NoPreload)
     app.Lifetime.ApplicationStarted.Register(() => preload = Task.Run(() => readers.Preload(app.Logger)));

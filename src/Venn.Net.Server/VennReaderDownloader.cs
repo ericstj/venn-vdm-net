@@ -5,6 +5,8 @@ namespace VennNet.Server;
 
 internal static class VennReaderDownloader
 {
+    internal const string ModelId = "google/embeddinggemma-2";
+    internal const string ModelRevision = "f9972ac22e696a105c482202646979e33e4b5a1e";
     private const string Repository = "onnx-community/embeddinggemma-2-ONNX";
     private const string Revision = "daa72c51243991dfcaf9f9137d2c573d8f7790c0";
     private const int BufferSize = 128 * 1024;
