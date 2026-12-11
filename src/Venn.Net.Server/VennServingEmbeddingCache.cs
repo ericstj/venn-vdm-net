@@ -9,8 +9,7 @@ namespace VennNet.Server;
 
 internal sealed class VennServingEmbeddingCache
 {
-    private const int Dimensions = 768;
-    private const int BytesPerVector = Dimensions * sizeof(ushort);
+    private const int TextDimensions = 768;
     private static readonly Lazy<bool> SqliteProvider = new(() =>
     {
         if (OperatingSystem.IsWindows()) SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_winsqlite3());
@@ -45,7 +44,7 @@ internal sealed class VennServingEmbeddingCache
         if (prompt is not (EmbeddingPrompt.Classification or EmbeddingPrompt.SentenceSimilarity or EmbeddingPrompt.Clustering))
             throw new ArgumentOutOfRangeException(nameof(prompt));
         string jsonText = JsonString(text);
-        string payload = $"[\"{VennReaderDownloader.ModelId}\", \"{VennReaderDownloader.ModelRevision}\", \"text-only\", \"{prompt}\", {Dimensions}, {jsonText}]";
+        string payload = $"[\"{VennReaderDownloader.ModelId}\", \"{VennReaderDownloader.ModelRevision}\", \"text-only\", \"{prompt}\", {TextDimensions}, {jsonText}]";
         return Hash(Encoding.UTF8.GetBytes(payload));
     }
 
@@ -161,8 +160,8 @@ internal sealed class VennServingEmbeddingCache
 
     private static byte[] EncodeVector(float[]? vector)
     {
-        if (vector is null || vector.Length != Dimensions)
-            throw new InvalidDataException($"Embedding reader must return {Dimensions}-dimensional vectors.");
+        if (vector is null || vector.Length == 0)
+            throw new InvalidDataException("Embedding reader must return a non-empty vector.");
         double squaredNorm = 0;
         foreach (float value in vector)
         {
@@ -172,7 +171,7 @@ internal sealed class VennServingEmbeddingCache
         if (squaredNorm <= 1e-24) throw new InvalidDataException("Embedding reader returned a zero vector.");
 
         double norm = Math.Sqrt(squaredNorm);
-        var bytes = new byte[BytesPerVector];
+        var bytes = new byte[checked(vector.Length * sizeof(ushort))];
         for (int i = 0; i < vector.Length; i++)
         {
             Half value = (Half)(vector[i] / norm);
@@ -183,8 +182,9 @@ internal sealed class VennServingEmbeddingCache
 
     private static float[] Decode(byte[] bytes)
     {
-        if (bytes.Length != BytesPerVector) throw new InvalidDataException("Embedding cache vector has an invalid length.");
-        var vector = new float[Dimensions];
+        if (bytes.Length == 0 || bytes.Length % sizeof(ushort) != 0)
+            throw new InvalidDataException("Embedding cache vector has an invalid length.");
+        var vector = new float[bytes.Length / sizeof(ushort)];
         double squaredNorm = 0;
         for (int i = 0; i < vector.Length; i++)
         {

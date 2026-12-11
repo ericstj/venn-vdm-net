@@ -54,6 +54,30 @@ public class VennServingEmbeddingCacheTests
         Assert.NotEqual(image, VennServingEmbeddingCache.FrameKey(2, 2, "image-default", content));
     }
 
+    [Fact]
+    public void Persists2304DimensionalFrameVectors()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "venn-serving-cache-" + Guid.NewGuid().ToString("N"));
+        string path = Path.Combine(directory, "cache.sqlite");
+        byte[] frame = new byte[3 * 3 * 3];
+        string key = VennServingEmbeddingCache.FrameKey(3, 3, "image-thirds-70", frame);
+        try
+        {
+            var firstCache = new VennServingEmbeddingCache(path);
+            float[] first = firstCache.Encode([frame], [key], _ => [Vector(0.6f, 0.8f, 2304)], CancellationToken.None)[0];
+            Assert.Equal(2304, first.Length);
+
+            var reopenedCache = new VennServingEmbeddingCache(path);
+            float[] second = reopenedCache.Encode([frame], [key], _ => throw new InvalidOperationException("Expected a persisted cache hit."), CancellationToken.None)[0];
+            Assert.Equal(2304, second.Length);
+            Assert.True(VectorMath.Dot(second, first) > 0.99999f);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [SkippableFact]
     public void ServerReadersUsePersistedTextCacheBeforeLoadingModel()
     {
@@ -79,9 +103,9 @@ public class VennServingEmbeddingCacheTests
         }
     }
 
-    private static float[] Vector(float first, float second)
+    private static float[] Vector(float first, float second, int dimensions = 768)
     {
-        var vector = new float[768];
+        var vector = new float[dimensions];
         vector[0] = first;
         vector[1] = second;
         return vector;
