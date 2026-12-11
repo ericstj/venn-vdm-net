@@ -80,23 +80,23 @@ internal sealed class VennServingEmbeddingCache
         if (items.Count != keys.Count) throw new ArgumentException("Cache key count must match item count.", nameof(keys));
         if (items.Count == 0) return [];
 
+        var uniqueItems = new List<T>(items.Count);
+        var uniqueKeys = new List<string>(items.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < items.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string key = keys[i] ?? throw new ArgumentException("Cache keys cannot be null.", nameof(keys));
+            if (seen.Add(key))
+            {
+                uniqueItems.Add(items[i]);
+                uniqueKeys.Add(key);
+            }
+        }
+
+        var vectors = new Dictionary<string, float[]>(uniqueKeys.Count, StringComparer.Ordinal);
         lock (_gate)
         {
-            var uniqueItems = new List<T>(items.Count);
-            var uniqueKeys = new List<string>(items.Count);
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            for (int i = 0; i < items.Count; i++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                string key = keys[i] ?? throw new ArgumentException("Cache keys cannot be null.", nameof(keys));
-                if (seen.Add(key))
-                {
-                    uniqueItems.Add(items[i]);
-                    uniqueKeys.Add(key);
-                }
-            }
-
-            var vectors = new Dictionary<string, float[]>(uniqueKeys.Count, StringComparer.Ordinal);
             using (SqliteConnection connection = OpenConnection())
             using (SqliteCommand select = connection.CreateCommand())
             {
@@ -111,32 +111,36 @@ internal sealed class VennServingEmbeddingCache
                 }
             }
 
-            var missingItems = new List<T>();
-            var missingKeys = new List<string>();
-            for (int i = 0; i < uniqueKeys.Count; i++)
-            {
-                if (!vectors.ContainsKey(uniqueKeys[i]))
-                {
-                    missingItems.Add(uniqueItems[i]);
-                    missingKeys.Add(uniqueKeys[i]);
-                }
-            }
+        }
 
-            if (missingItems.Count > 0)
+        var missingItems = new List<T>();
+        var missingKeys = new List<string>();
+        for (int i = 0; i < uniqueKeys.Count; i++)
+        {
+            if (!vectors.ContainsKey(uniqueKeys[i]))
+            {
+                missingItems.Add(uniqueItems[i]);
+                missingKeys.Add(uniqueKeys[i]);
+            }
+        }
+
+        if (missingItems.Count > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            float[][] encoded = encode(missingItems);
+            if (encoded.Length != missingItems.Count)
+                throw new InvalidDataException("Embedding reader returned an invalid batch.");
+
+            var blobs = new byte[encoded.Length][];
+            for (int i = 0; i < encoded.Length; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                float[][] encoded = encode(missingItems);
-                if (encoded.Length != missingItems.Count)
-                    throw new InvalidDataException("Embedding reader returned an invalid batch.");
+                blobs[i] = EncodeVector(encoded[i]);
+                vectors.Add(missingKeys[i], Decode(blobs[i]));
+            }
 
-                var blobs = new byte[encoded.Length][];
-                for (int i = 0; i < encoded.Length; i++)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    blobs[i] = EncodeVector(encoded[i]);
-                    vectors.Add(missingKeys[i], Decode(blobs[i]));
-                }
-
+            lock (_gate)
+            {
                 using SqliteConnection connection = OpenConnection();
                 using SqliteTransaction transaction = connection.BeginTransaction();
                 using SqliteCommand insert = connection.CreateCommand();
@@ -153,11 +157,11 @@ internal sealed class VennServingEmbeddingCache
                 }
                 transaction.Commit();
             }
-
-            var result = new float[items.Count][];
-            for (int i = 0; i < result.Length; i++) result[i] = (float[])vectors[keys[i]].Clone();
-            return result;
         }
+
+        var result = new float[items.Count][];
+        for (int i = 0; i < result.Length; i++) result[i] = (float[])vectors[keys[i]].Clone();
+        return result;
     }
 
     private SqliteConnection OpenConnection()

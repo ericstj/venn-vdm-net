@@ -78,6 +78,47 @@ public class VennServingEmbeddingCacheTests
         }
     }
 
+    [Fact]
+    public async Task CacheHitsAreNotBlockedByConcurrentInference()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "venn-serving-cache-" + Guid.NewGuid().ToString("N"));
+        string path = Path.Combine(directory, "cache.sqlite");
+        try
+        {
+            var cache = new VennServingEmbeddingCache(path);
+            string hitKey = VennServingEmbeddingCache.TextKey("cached", EmbeddingPrompt.Classification);
+            string missKey = VennServingEmbeddingCache.TextKey("uncached", EmbeddingPrompt.Classification);
+            cache.Encode(["cached"], [hitKey], _ => [Vector(0.6f, 0.8f)], CancellationToken.None);
+
+            using var inferenceStarted = new ManualResetEventSlim();
+            using var finishInference = new ManualResetEventSlim();
+            Task<float[][]> miss = Task.Run(() => cache.Encode(["uncached"], [missKey], _ =>
+            {
+                inferenceStarted.Set();
+                if (!finishInference.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Timed out waiting to finish inference.");
+                return [Vector(0.6f, 0.8f)];
+            }, CancellationToken.None));
+
+            try
+            {
+                Assert.True(inferenceStarted.Wait(TimeSpan.FromSeconds(5)));
+                float[][] hit = await Task.Run(() => cache.Encode(["cached"], [hitKey],
+                    _ => throw new InvalidOperationException("Expected a cache hit."), CancellationToken.None))
+                    .WaitAsync(TimeSpan.FromSeconds(2));
+                Assert.Equal(768, hit[0].Length);
+            }
+            finally
+            {
+                finishInference.Set();
+                await miss;
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [SkippableFact]
     public void ServerReadersUsePersistedTextCacheBeforeLoadingModel()
     {
