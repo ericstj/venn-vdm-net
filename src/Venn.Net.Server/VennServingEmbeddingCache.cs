@@ -13,6 +13,15 @@ internal sealed class VennServingEmbeddingCache
     private static readonly Lazy<bool> SqliteProvider = new(() =>
     {
         if (OperatingSystem.IsWindows()) SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_winsqlite3());
+        else if (OperatingSystem.IsLinux())
+        {
+            System.Reflection.Assembly provider = typeof(SQLitePCL.SQLite3Provider_sqlite3).Assembly;
+            System.Runtime.InteropServices.NativeLibrary.SetDllImportResolver(provider,
+                (name, _, _) => name == "sqlite3"
+                    ? System.Runtime.InteropServices.NativeLibrary.Load("libsqlite3.so.0")
+                    : IntPtr.Zero);
+            SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_sqlite3());
+        }
         else SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_sqlite3());
         return true;
     });
