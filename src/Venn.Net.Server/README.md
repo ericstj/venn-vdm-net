@@ -52,7 +52,9 @@ venn serve --port 8000
   documentation under `/guide/`.
 - The text reader loads in the background; `--no-preload` defers it to the first request that
   needs it. Image and audio encoders load on first use with `X-Venn-Experimental: media`.
-- Binds to loopback only and rejects cross-origin requests. This is not an authorization boundary.
+- Binds to loopback only and accepts loopback Host headers by default. Repeat `--allowed-host HOST`
+  to replace the default allowlist with exact hostnames; wildcards are not supported. Cross-origin
+  browser requests are rejected. This is not an authorization boundary.
 - Calibrations persist to `calibrations.json` and embeddings to `cache.sqlite` under `VENN_NET_HOME`
   (default: local application data `Venn.Net`). Indexes and prewarmed questions are in-memory.
   The cache uses the platform SQLite library (`winsqlite3` on Windows, `libsqlite3` on Linux/macOS).

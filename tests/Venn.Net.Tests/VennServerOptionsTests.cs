@@ -10,13 +10,15 @@ public class VennServerOptionsTests
     {
         VennServerOptions options = VennServerOptions.Parse([
             "serve", "--model-dir", "C:\\models\\head", "--reader-dir", "C:\\models\\reader",
-            "--host", "localhost", "--port", "8080", "--site-dir", "site", "--no-preload"]);
+            "--host", "localhost", "--port", "8080", "--site-dir", "site", "--no-preload",
+            "--allowed-host", "venn.local", "--allowed-host", "example.test"]);
 
         Assert.Equal("C:\\models\\head", options.ModelDirectory);
         Assert.Equal("C:\\models\\reader", options.ReaderDirectory);
         Assert.Equal("http://localhost:8080", options.BindUrl);
         Assert.Equal("site", options.SiteDirectory);
         Assert.True(options.NoPreload);
+        Assert.Equal(["venn.local", "example.test"], options.AllowedHosts);
     }
 
     [Fact]
@@ -25,6 +27,8 @@ public class VennServerOptionsTests
         Assert.True(VennServerOptions.Parse(["--help"]).Help);
         Assert.True(VennServerOptions.Parse(["--version"]).Version);
         Assert.Throws<ArgumentException>(() => VennServerOptions.Parse(["--host", "0.0.0.0"]));
+        Assert.Throws<ArgumentException>(() => VennServerOptions.Parse(["--allowed-host", "*.example.test"]));
+        Assert.Throws<ArgumentException>(() => VennServerOptions.Parse(["mcp", "--allowed-host", "example.test"]));
         Assert.Throws<ArgumentException>(() => VennServerOptions.Parse(["--port", "65536"]));
         Assert.Throws<ArgumentException>(() => VennServerOptions.Parse(["--unknown"]));
     }

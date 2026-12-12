@@ -115,8 +115,9 @@ This is a port of upstream's runtime, training and serving features. Known diffe
   training reproduces upstream's NumPy streams exactly.
 - **Demos and red-team.** `venn demos` and `venn redteam` are authored, CPU-only
   reproductions, not upstream's exact GPU pipeline or red-team cases.
-- **State.** Event history, HTTP index handles and the serving embedding cache are
-  in-memory only.
+- **State.** Event history and HTTP index handles are in-memory; calibrations and serving
+  embeddings persist under `VENN_NET_HOME` (local application data by default). Prewarmed questions
+  are also in-memory.
 
 ## Layout
 
