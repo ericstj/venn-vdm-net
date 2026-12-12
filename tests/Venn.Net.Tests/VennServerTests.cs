@@ -1134,6 +1134,12 @@ public class VennServerTests
             JsonObject body = (await JsonNode.ParseAsync(await response.Content.ReadAsStreamAsync()))!.AsObject();
             Assert.Equal("decision_model", body["error"]!["code"]!.GetValue<string>());
 
+            Uri serverAddress = new(address);
+            using var unapprovedHost = new HttpRequestMessage(HttpMethod.Get, new Uri(serverAddress, "/health"));
+            unapprovedHost.Headers.Host = $"custom.local:{serverAddress.Port}";
+            using HttpResponseMessage hostRejected = await http.SendAsync(unapprovedHost);
+            Assert.Equal(HttpStatusCode.BadRequest, hostRejected.StatusCode);
+
             using var crossOrigin = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(address), "/api/alpha/decisions"))
             {
                 Content = JsonContent.Create(new { model = "venn-1", state = "text", questions = new { q = new { type = "choice" } } }),
@@ -1350,6 +1356,39 @@ public class VennServerTests
         VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));
         var api = new VennDecisionsApi(model, (texts, _) => Task.FromResult(texts.Select(VectorFor).ToArray()));
         Assert.Throws<ArgumentException>(() => VennServer.CreateApp(api, "http://0.0.0.0:8000"));
+    }
+
+    [Fact]
+    public async Task AllowsExplicitHostnamesWithoutChangingLoopbackBinding()
+    {
+        VennModel model = VennModel.Load(Path.Combine(AppContext.BaseDirectory, "models", "venn-1"));
+        var api = new VennDecisionsApi(model, (texts, _) => Task.FromResult(texts.Select(VectorFor).ToArray()));
+        await using WebApplication app = VennServer.CreateAppWithAllowedHosts(api, ["venn.local"], "http://127.0.0.1:0");
+        await app.StartAsync();
+        try
+        {
+            Uri address = new(app.Services.GetRequiredService<IServer>().Features
+                .Get<IServerAddressesFeature>()!.Addresses.Single());
+            using var http = new HttpClient();
+            using var allowed = new HttpRequestMessage(HttpMethod.Get, new Uri(address, "/health"));
+            allowed.Headers.Host = $"venn.local:{address.Port}";
+            allowed.Headers.Add("Origin", $"http://venn.local:{address.Port}");
+            using HttpResponseMessage accepted = await http.SendAsync(allowed);
+            Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+
+            using var defaultHost = new HttpRequestMessage(HttpMethod.Get, new Uri(address, "/health"));
+            using HttpResponseMessage defaultHostRejected = await http.SendAsync(defaultHost);
+            Assert.Equal(HttpStatusCode.BadRequest, defaultHostRejected.StatusCode);
+
+            using var denied = new HttpRequestMessage(HttpMethod.Get, new Uri(address, "/health"));
+            denied.Headers.Host = $"other.local:{address.Port}";
+            using HttpResponseMessage rejected = await http.SendAsync(denied);
+            Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
     }
 
     private static float[] VectorFor(string text)

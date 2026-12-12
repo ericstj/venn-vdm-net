@@ -6,7 +6,7 @@ using Microsoft.Extensions.FileProviders;
 
 namespace VennNet.Server;
 
-/// <summary>Creates a loopback-only HTTP host for the Decisions API.</summary>
+/// <summary>Creates an HTTP host bound to loopback for the Decisions API.</summary>
 public static class VennServer
 {
     private const int MaxRequestBytes = 8_000_000;
@@ -33,11 +33,29 @@ public static class VennServer
         Func<ReadOnlyMemory<byte>, int, int, int, ImageRepresentation, float[][]>? encodeImages, string? familyDirectory)
         => CreateApp(api, urls, args, outcomeApi, encodeImages, familyDirectory, null);
 
+    /// <summary>Create an HTTP host that accepts requests only for the supplied exact hostnames.</summary>
+    /// <param name="api">The loaded Decisions API translator.</param>
+    /// <param name="allowedHosts">Exact hostnames or IP literals; wildcards and empty lists are rejected.</param>
+    /// <param name="urls">Optional loopback bind URLs; absent URLs default to loopback on port 8000.</param>
+    /// <param name="args">Host arguments, including ASP.NET Core configuration arguments.</param>
+    /// <param name="outcomeApi">Optional registry of application-owned outcome stores.</param>
+    /// <param name="encodeImages">Optional RGB batch encoder.</param>
+    /// <param name="familyDirectory">Optional directory of persisted families.</param>
+    public static WebApplication CreateAppWithAllowedHosts(VennDecisionsApi api, IReadOnlyCollection<string> allowedHosts,
+        string? urls = null, string[]? args = null, VennOutcomeApi? outcomeApi = null,
+        Func<ReadOnlyMemory<byte>, int, int, int, ImageRepresentation, float[][]>? encodeImages = null,
+        string? familyDirectory = null)
+    {
+        ArgumentNullException.ThrowIfNull(allowedHosts);
+        return CreateApp(api, urls, args, outcomeApi, encodeImages, familyDirectory, null, null, allowedHosts);
+    }
+
     internal static WebApplication CreateApp(VennDecisionsApi api, string? urls, string[]? args, VennOutcomeApi? outcomeApi,
         Func<ReadOnlyMemory<byte>, int, int, int, ImageRepresentation, float[][]>? encodeImages, string? familyDirectory,
-        string? siteDirectory, Func<string>? readerState = null)
+        string? siteDirectory, Func<string>? readerState = null, IEnumerable<string>? allowedHosts = null)
     {
         ArgumentNullException.ThrowIfNull(api);
+        HashSet<string>? allowedHostSet = CreateAllowedHostSet(allowedHosts);
         WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = args ?? [] });
         string bindUrls = urls ?? builder.Configuration["urls"] ?? "http://127.0.0.1:8000";
         ValidateLoopbackUrls(bindUrls);
@@ -49,9 +67,12 @@ public static class VennServer
         outcomeApi ??= new VennOutcomeApi();
         app.Use(async (context, next) =>
         {
-            if (!IsLoopbackHost(context.Request.Host.Host))
+            bool hostAllowed = allowedHostSet is null
+                ? IsLoopbackHost(context.Request.Host.Host)
+                : allowedHostSet.Contains(context.Request.Host.Host);
+            if (!hostAllowed)
             {
-                await WriteError(context, "request_host", "Only loopback hosts are accepted", 400);
+                await WriteError(context, "request_host", "The request host is not allowed", 400);
                 return;
             }
             if (context.Request.Headers.TryGetValue("Origin", out var originHeader) &&
@@ -444,6 +465,23 @@ public static class VennServer
     private static bool IsLoopbackHost(string host)
         => string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
            IPAddress.TryParse(host, out IPAddress? address) && IPAddress.IsLoopback(address);
+
+    internal static string[]? ValidateAllowedHosts(IEnumerable<string>? allowedHosts)
+    {
+        if (allowedHosts is null) return null;
+        string[] hosts = allowedHosts.ToArray();
+        if (hosts.Length == 0 || hosts.Any(host =>
+            string.IsNullOrWhiteSpace(host) || host.Any(character => char.IsControl(character) || char.IsWhiteSpace(character)) ||
+            host.Contains('*') || Uri.CheckHostName(host) == UriHostNameType.Unknown))
+            throw new ArgumentException("Provide explicit valid hostnames without wildcards.", nameof(allowedHosts));
+        return hosts;
+    }
+
+    private static HashSet<string>? CreateAllowedHostSet(IEnumerable<string>? allowedHosts)
+    {
+        string[]? hosts = ValidateAllowedHosts(allowedHosts);
+        return hosts is null ? null : new HashSet<string>(hosts, StringComparer.OrdinalIgnoreCase);
+    }
 
     private static bool IsSameOrigin(HttpContext context, string value)
     {
