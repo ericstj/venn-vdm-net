@@ -1,6 +1,6 @@
 # Port progress
 
-Checkpoint: 2026-12-10. The .NET port targets upstream
+Checkpoint: 2026-12-11. The .NET port targets upstream
 [`f10c2c9`](https://github.com/markrussinovich/venn-vdm/commit/f10c2c91bafb763283d7ceee6bc5c3e2e1f7dcc3),
 which was still upstream `main` at the last fetch.
 This is a working port, not a claim of exact upstream equivalence.
@@ -14,6 +14,7 @@ This is a working port, not a claim of exact upstream equivalence.
 - Text, image and WAV audio ONNX inference; HTTP API, .NET client and stdio MCP bridge.
 - All 12 upstream HTTP routes, playground, optional `/guide` and deferred/background reader loading.
 - Persistent SQLite caching for text, image, audio and frame embeddings, stored under `VENN_NET_HOME`.
+- Optional exact-host allowlist for the loopback-bound HTTP server.
 - PostgreSQL/pgvector, Qdrant, Weaviate, FAISS, LanceDB and Azure AI Search adapters.
 - Quickstart, sweep, authored demos/red-team suite and VennSpace benchmark.
 
@@ -47,7 +48,7 @@ Do not commit service credentials, model downloads or caches.
 - [x] Add persistent serving-time embedding caching equivalent to upstream's SQLite cache.
 - [ ] Match upstream demo/red-team fixtures and GPU/memmap behavior if exact evaluation parity is needed.
 - [x] Compare ONNX inference with the original PyTorch reader across text, image and audio.
-- [ ] Decide whether to support upstream's explicit allowed-host configuration beyond loopback.
+- [x] Support explicit allowed-host configuration while keeping the server bound to loopback.
 - [ ] Decide whether `serve` should automatically download missing head assets; currently use
   `download-model` first or supply a local model directory.
 

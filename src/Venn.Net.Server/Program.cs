@@ -224,7 +224,7 @@ var decisionsApi = new VennDecisionsApi(model,
     (images, token) => Task.FromResult(readers.EncodeImages(images, token)),
     (audio, token) => Task.FromResult(readers.EncodeAudio(audio, token)));
 WebApplication app = VennServer.CreateApp(decisionsApi, options.BindUrl, null, null,
-    readers.EncodeFrames, null, options.SiteDirectory, () => readers.State);
+    readers.EncodeFrames, null, options.SiteDirectory, () => readers.State, options.AllowedHosts);
 Task? preload = null;
 if (!options.NoPreload)
     app.Lifetime.ApplicationStarted.Register(() => preload = Task.Run(() => readers.Preload(app.Logger)));
